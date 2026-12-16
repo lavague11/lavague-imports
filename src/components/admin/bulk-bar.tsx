@@ -12,12 +12,10 @@ import { useEffect, useState } from "react";
 //    page is checked we offer this, and on submit we pass the current filter
 //    querystring so the server re-resolves the full set (not just this page).
 export function BulkBar({
-  action,
   brands = [],
   total,
   filterParams = {},
 }: {
-  action: (fd: FormData) => void | Promise<void>;
   brands?: string[];
   total: number;
   filterParams?: Record<string, string>;
@@ -55,13 +53,16 @@ export function BulkBar({
   const pageAllChecked = pageTotal > 0 && count === pageTotal;
   const moreBeyondPage = total > pageTotal;
   const filterQs = new URLSearchParams(filterParams).toString();
+  const back = filterQs ? `/admin/products?${filterQs}` : "/admin/products";
 
   return (
     <form
       id="bulk"
-      action={action}
+      method="post"
+      action="/admin/products/bulk"
       className={`${count ? "flex" : "hidden"} fixed inset-x-0 bottom-0 z-40 flex-wrap items-center gap-2 border-t border-olive-200 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:static lg:mt-4 lg:mb-2 lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:shadow-none`}
     >
+      <input type="hidden" name="back" value={back} />
       {allMatching ? (
         <>
           <span className="text-sm font-medium text-olive-800">All {total.toLocaleString()} results selected</span>

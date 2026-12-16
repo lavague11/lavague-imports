@@ -2,7 +2,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ImageOff } from "lucide-react";
 
-import { bulkSetActive } from "@/app/admin/actions";
 import { BulkBar } from "@/components/admin/bulk-bar";
 import { BulkSelectAllCheckbox } from "@/components/admin/bulk-select-all";
 import { ColumnFilter, type FilterOption } from "@/components/admin/column-filter";
@@ -242,7 +241,7 @@ export default async function AdminProducts({
         </div>
       ) : null}
 
-      <BulkBar action={bulkSetActive} brands={brandNames} total={total} filterParams={cur} />
+      <BulkBar brands={brandNames} total={total} filterParams={cur} />
 
       {total === 0 ? (
         <div className="mt-5 rounded-xl border border-olive-100 bg-white p-10 text-center">
