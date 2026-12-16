@@ -38,18 +38,24 @@ export async function POST(request: Request) {
 
   const prisma = requirePrisma();
   try {
-    const pending = await prisma.pendingProductPhoto.findUnique({ where: { id: pendingId }, select: { id: true, mediaUrl: true, status: true } });
+    const pending = await prisma.pendingProductPhoto.findUnique({ where: { id: pendingId }, select: { id: true, mediaUrl: true, originalMediaUrl: true, status: true } });
     if (!pending || pending.status !== "pending") return NextResponse.json({ ok: false, error: "not-pending" }, { status: 404 });
 
-    const oldAssetId = pending.mediaUrl.startsWith("/media/") ? pending.mediaUrl.slice("/media/".length) : null;
     const asset = await prisma.mediaAsset.create({ data: { contentType: "image/png", data: Uint8Array.from(bytes) }, select: { id: true } });
+
+    // Keep the TRUE original for recovery: the first time we enhance, the current
+    // image IS the original; on re-enhance, keep the one already recorded and drop
+    // the intermediate enhanced copy so assets never accumulate.
+    const trueOriginal = pending.originalMediaUrl ?? pending.mediaUrl;
+    const intermediate = pending.originalMediaUrl ? pending.mediaUrl : null;
 
     await prisma.pendingProductPhoto.update({
       where: { id: pendingId },
-      data: { mediaUrl: `/media/${asset.id}`, confidence: "high", width: null, height: null, note: "AI-enhanced (gpt-image) — cleaned & upscaled in place." },
+      data: { mediaUrl: `/media/${asset.id}`, originalMediaUrl: trueOriginal, confidence: "high", width: null, height: null, note: "AI-enhanced (gpt-image) — cleaned & upscaled in place. Original kept for recovery." },
     });
-    // Drop the pre-enhancement image; the row now points at the enhanced copy.
-    if (oldAssetId) await prisma.mediaAsset.delete({ where: { id: oldAssetId } }).catch(() => {});
+    if (intermediate && intermediate.startsWith("/media/")) {
+      await prisma.mediaAsset.delete({ where: { id: intermediate.slice("/media/".length) } }).catch(() => {});
+    }
 
     return NextResponse.json({ ok: true, mediaUrl: `/media/${asset.id}` });
   } catch (err) {

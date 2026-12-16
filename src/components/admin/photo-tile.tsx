@@ -121,9 +121,12 @@ export function PhotoTile(props: PhotoTileProps) {
 
         <div className="mt-auto flex flex-col gap-1.5 pt-1">
           {phase === "preview" ? (
-            <div className="flex gap-1.5">
-              <button onClick={keep} className="flex-1 rounded-md bg-indigo-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-indigo-800">Keep enhanced</button>
-              <button onClick={() => { setPhase("idle"); setEnhanced(null); }} className="rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-600 hover:bg-olive-50">Undo</button>
+            <div className="flex flex-col gap-1">
+              <p className="text-center text-[10px] text-indigo-700">Enhanced preview — accept to replace, decline to keep the original.</p>
+              <div className="flex gap-1.5">
+                <button onClick={keep} className="flex-1 rounded-md bg-indigo-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-indigo-800">Accept</button>
+                <button onClick={() => { setPhase("idle"); setEnhanced(null); }} className="flex-1 rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-600 hover:bg-olive-50">Decline</button>
+              </div>
             </div>
           ) : (
             <>

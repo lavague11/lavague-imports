@@ -500,6 +500,9 @@ model PendingProductPhoto {
   product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
   /// Our stored copy, e.g. "/media/<assetId>".
   mediaUrl   String
+  /// Pre-enhancement image, kept for recovery when Enhance replaced it in place.
+  /// Not shown as a separate listing. Null when the photo was never enhanced.
+  originalMediaUrl String?
   /// Where the photo was found (logged for provenance).
   sourceUrl  String
   width      Int?
