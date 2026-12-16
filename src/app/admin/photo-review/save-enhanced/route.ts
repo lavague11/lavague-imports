@@ -41,6 +41,19 @@ export async function POST(request: Request) {
     const product = await prisma.product.findUnique({ where: { id: productId }, select: { id: true } });
     if (!product) return NextResponse.json({ ok: false, error: "no-product" }, { status: 404 });
 
+    // Guard against stacking: an accepted enhancement REPLACES any prior pending
+    // enhanced copy for this product, so re-running never piles up duplicates.
+    const priorEnhanced = await prisma.pendingProductPhoto.findMany({
+      where: { productId, status: "pending", note: { startsWith: "AI-enhanced" } },
+      select: { id: true, mediaUrl: true },
+    });
+    for (const old of priorEnhanced) {
+      await prisma.pendingProductPhoto.update({ where: { id: old.id }, data: { status: "rejected", reviewedAt: new Date() } });
+      if (old.mediaUrl.startsWith("/media/")) {
+        await prisma.mediaAsset.delete({ where: { id: old.mediaUrl.slice("/media/".length) } }).catch(() => {});
+      }
+    }
+
     const asset = await prisma.mediaAsset.create({
       data: { contentType: "image/png", data: Uint8Array.from(bytes) },
       select: { id: true },
