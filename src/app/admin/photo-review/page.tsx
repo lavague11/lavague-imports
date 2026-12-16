@@ -121,7 +121,6 @@ export default async function PhotoReviewPage({
                   <PhotoTile
                     key={p.id}
                     id={p.id}
-                    productId={p.productId}
                     productName={p.product.name}
                     mediaUrl={p.mediaUrl}
                     sourceUrl={p.sourceUrl}
