@@ -28,6 +28,8 @@ export default async function PhotoReviewPage({
 
   const sp = await searchParams;
   const done = sp.done === "1";
+  const enhanced = sp.enhanced === "1";
+  const errorCode = typeof sp.error === "string" ? sp.error : null;
 
   const pending = await prisma.pendingProductPhoto.findMany({
     where: { status: "pending" },
@@ -80,6 +82,14 @@ export default async function PhotoReviewPage({
       {done ? (
         <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Updated.</p>
       ) : null}
+      {enhanced ? (
+        <p className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-800">Enhanced copy added — compare it against the original below, then approve the one you want.</p>
+      ) : null}
+      {errorCode ? (
+        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {errorCode === "no-openai" ? "OpenAI key not configured in the vault." : errorCode === "enhance-failed" ? "Enhancement failed — try again or use a different source image." : "Something went wrong."}
+        </p>
+      ) : null}
 
       {pending.length === 0 ? (
         <div className="mt-6 rounded-xl border border-olive-100 bg-white p-10 text-center text-olive-600">
@@ -109,16 +119,24 @@ export default async function PhotoReviewPage({
                   {new URL(p.sourceUrl).hostname.replace(/^www\./, "")} ↗
                 </a>
                 {p.note ? <p className="text-xs text-amber-700">{p.note}</p> : null}
-                <div className="mt-auto flex gap-2 pt-1">
-                  <form action="/admin/photo-review/apply" method="post" className="flex-1">
+                <div className="mt-auto flex flex-col gap-2 pt-1">
+                  <div className="flex gap-2">
+                    <form action="/admin/photo-review/apply" method="post" className="flex-1">
+                      <input type="hidden" name="id" value={p.id} />
+                      <input type="hidden" name="action" value="approve" />
+                      <button className="w-full rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800">Approve</button>
+                    </form>
+                    <form action="/admin/photo-review/apply" method="post" className="flex-1">
+                      <input type="hidden" name="id" value={p.id} />
+                      <input type="hidden" name="action" value="reject" />
+                      <button className="w-full rounded-md border border-olive-300 px-3 py-1.5 text-sm font-medium text-olive-700 hover:bg-olive-50">Reject</button>
+                    </form>
+                  </div>
+                  <form action="/admin/photo-review/enhance" method="post">
                     <input type="hidden" name="id" value={p.id} />
-                    <input type="hidden" name="action" value="approve" />
-                    <button className="w-full rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800">Approve</button>
-                  </form>
-                  <form action="/admin/photo-review/apply" method="post" className="flex-1">
-                    <input type="hidden" name="id" value={p.id} />
-                    <input type="hidden" name="action" value="reject" />
-                    <button className="w-full rounded-md border border-olive-300 px-3 py-1.5 text-sm font-medium text-olive-700 hover:bg-olive-50">Reject</button>
+                    <button className="w-full rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100" title="Clean up & upscale with gpt-image, keeping the label/text/colors; adds an enhanced copy to compare">
+                      ✨ Enhance (AI clean-up)
+                    </button>
                   </form>
                 </div>
               </div>
