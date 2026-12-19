@@ -602,7 +602,7 @@ export function ProductForm({
               <button type="button" onClick={() => void runEnhance("flare")} disabled={enhancing !== null} className="inline-flex items-center gap-2 rounded-lg border border-olive-300 bg-white px-3 py-2 text-sm font-medium text-olive-800 hover:bg-olive-50 disabled:opacity-60">
                 <Wand2 className="h-4 w-4" /> {enhancing === "flare" ? "Enhancing…" : "Enhance photo"}
               </button>
-              <span className="text-xs text-olive-500">Clean white studio background, sharp focus — your product kept exactly as-is.</span>
+              <span className="text-xs text-olive-500">Clean white studio background, label straightened, dents &amp; blemishes smoothed — your branding, text and weight kept exactly as-is.</span>
             </div>
             {enhanceNote ? <p className="mt-2 text-xs text-olive-500">{enhanceNote}</p> : null}
           </div>

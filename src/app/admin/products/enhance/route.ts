@@ -15,7 +15,7 @@ export const maxDuration = 120; // image edits can take a while at high quality
 // file and only swaps it in on "Keep". Returns the result as a base64 data URL.
 
 const BASE_PROMPT =
-  "Professional e-commerce product photo, clean white studio background, soft even lighting, sharp focus, product centered. Do not change the product itself. Keep the label, text, logo, colors and shape exactly as they are.";
+  "Professional e-commerce product photo on a clean pure-white studio background, soft even lighting, sharp focus, the item standing upright and centered. Present it as a pristine, undamaged retail sample: straighten and level the label so it sits square and flat, and smooth away any dents, bends, creases, wrinkles, scratches, peeling, glare or packaging damage. Keep the brand, label artwork, every word of text (including Arabic and French), the logo, colors, flavor and net weight EXACTLY as they are — do not add, remove, translate or restyle any text or design element, and do not change the product, its size or packaging type.";
 
 export async function POST(request: Request) {
   try {

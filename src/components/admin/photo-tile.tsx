@@ -48,7 +48,7 @@ export function PhotoTile(props: PhotoTileProps) {
       const fd = new FormData();
       fd.append("image", new File([blob], "product.png", { type: blob.type || "image/png" }));
       fd.append("tier", "sunburst");
-      fd.append("feedback", "Upscale to at least 1024px, pure white background, sharp focus. Keep the label, brand, Arabic and French text, colors, flavor and weight EXACTLY as they are. Do not invent or alter any packaging.");
+      fd.append("feedback", "Upscale to at least 1024px, pure white background, sharp focus. Straighten and level the label and smooth out any dents, bends, creases, scratches, glare or damage so it looks like a pristine retail sample. Keep the brand, Arabic and French text, colors, flavor and weight EXACTLY as they are — do not invent, translate or restyle any text or packaging.");
       const res = await fetch("/admin/products/enhance", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({ error: "bad-response" }));
       if (data?.configured === false) throw new Error("OpenAI key is not configured in the vault.");
