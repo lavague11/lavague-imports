@@ -310,36 +310,150 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
   return seedProducts.find((product) => product.slug === slug) ?? null;
 }
 
-/** A product's grouping (Phase 2/3). Categories list the variant ids that fall
- *  under them, so the storefront can build a Category → Variety → Size selector.
- *  Returns null when the product isn't part of a site-visible collection. */
-export interface ProductCollection {
+/** A collection's grouping (Phase 2/3), resolved to real products + variants so
+ *  the storefront can build a Category → Variety → Size selector. Every item
+ *  carries its own product (slug/name), so a collection may span one product
+ *  with many variants (Morocolives) or many single-variant products (Marrakech,
+ *  Al Tayyib). Non-destructive: items only reference existing products/variants. */
+export interface CollectionItemData {
+  variantId: string;
+  sku: string;
+  productSlug: string;
+  productName: string;
+  variantName: string;
+  variety: string;
+  size: string | null;
+  retailPriceCents: number | null;
+  compareAtPriceCents: number | null;
+  unitsPerCase: number | null;
+  inStock: boolean;
+}
+export interface CollectionCategoryData {
+  id: string;
+  name: string;
+  items: CollectionItemData[];
+}
+export interface CollectionData {
   slug: string;
   name: string;
-  categories: { id: string; name: string; variantIds: string[] }[];
+  brand: string | null;
+  description: string | null;
+  categories: CollectionCategoryData[];
 }
 
-export async function getProductCollection(productId: string): Promise<ProductCollection | null> {
+// Split a single-product variant name like "Kalamata Sliced · Case of 2 × 10 lb"
+// into a variety (before the separator) and a size (after). Falls back to the
+// whole string as the variety when there's no separator.
+function splitVariantName(name: string): { variety: string; size: string | null } {
+  const idx = name.indexOf("·");
+  if (idx === -1) return { variety: name.trim(), size: null };
+  return { variety: name.slice(0, idx).trim(), size: name.slice(idx + 1).trim() || null };
+}
+
+async function buildCollectionData(
+  col: {
+    slug: string;
+    name: string;
+    brand: string | null;
+    description: string | null;
+    categories: { id: string; name: string; items: { variantId: string | null; label: string | null; productId: string }[] }[];
+  },
+): Promise<CollectionData | null> {
+  const prisma = getPrisma();
+  if (!prisma) return null;
+  const variantIds = col.categories.flatMap((c) => c.items.map((i) => i.variantId)).filter((v): v is string => !!v);
+  if (variantIds.length === 0) return null;
+  const variants = await prisma.productVariant.findMany({
+    where: { id: { in: variantIds } },
+    select: {
+      id: true, sku: true, name: true, retailPriceCents: true, compareAtPriceCents: true,
+      unitsPerCase: true, inStock: true,
+      product: { select: { slug: true, name: true } },
+    },
+  });
+  const byId = new Map(variants.map((v) => [v.id, v]));
+  const distinctProducts = new Set(variants.map((v) => v.product.slug));
+  const singleProduct = distinctProducts.size === 1;
+
+  const categories = col.categories
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      items: c.items
+        .map((i) => {
+          const v = i.variantId ? byId.get(i.variantId) : undefined;
+          if (!v) return null;
+          const { variety, size } = singleProduct
+            ? splitVariantName(i.label ?? v.name)
+            : { variety: (i.label ?? v.product.name).trim(), size: v.name?.trim() || null };
+          return {
+            variantId: v.id,
+            sku: v.sku,
+            productSlug: v.product.slug,
+            productName: v.product.name,
+            variantName: v.name,
+            variety,
+            size,
+            retailPriceCents: v.retailPriceCents,
+            compareAtPriceCents: v.compareAtPriceCents,
+            unitsPerCase: v.unitsPerCase,
+            inStock: v.inStock,
+          } satisfies CollectionItemData;
+        })
+        .filter((i): i is CollectionItemData => i !== null),
+    }))
+    .filter((c) => c.items.length > 0);
+  if (categories.length === 0) return null;
+  return { slug: col.slug, name: col.name, brand: col.brand, description: col.description, categories };
+}
+
+/** Full data for a site-visible collection by slug (for /shop/collection/[slug]). */
+export async function getCollectionBySlug(slug: string): Promise<CollectionData | null> {
   const prisma = getPrisma();
   if (!prisma) return null;
   try {
     const col = await prisma.collection.findFirst({
-      where: { isActive: true, showOnSite: true, items: { some: { productId } } },
-      include: {
+      where: { slug, isActive: true, showOnSite: true },
+      select: {
+        slug: true, name: true, brand: true, description: true,
         categories: {
           orderBy: { position: "asc" },
-          include: {
-            items: { where: { productId, variantId: { not: null } }, orderBy: { position: "asc" }, select: { variantId: true } },
+          select: {
+            id: true, name: true,
+            items: { where: { variantId: { not: null } }, orderBy: { position: "asc" }, select: { variantId: true, label: true, productId: true } },
           },
         },
       },
     });
     if (!col) return null;
-    const categories = col.categories
-      .map((c) => ({ id: c.id, name: c.name, variantIds: c.items.map((i) => i.variantId).filter((v): v is string => !!v) }))
-      .filter((c) => c.variantIds.length > 0);
-    if (categories.length === 0) return null;
-    return { slug: col.slug, name: col.name, categories };
+    return buildCollectionData(col);
+  } catch (error) {
+    onDbError("getCollectionBySlug", error);
+    return null;
+  }
+}
+
+/** The site-visible collection a product belongs to, resolved to full selector
+ *  data (so a single-product collection's product page can show the selector). */
+export async function getProductCollection(productId: string): Promise<CollectionData | null> {
+  const prisma = getPrisma();
+  if (!prisma) return null;
+  try {
+    const col = await prisma.collection.findFirst({
+      where: { isActive: true, showOnSite: true, items: { some: { productId } } },
+      select: {
+        slug: true, name: true, brand: true, description: true,
+        categories: {
+          orderBy: { position: "asc" },
+          select: {
+            id: true, name: true,
+            items: { where: { variantId: { not: null } }, orderBy: { position: "asc" }, select: { variantId: true, label: true, productId: true } },
+          },
+        },
+      },
+    });
+    if (!col) return null;
+    return buildCollectionData(col);
   } catch (error) {
     onDbError("getProductCollection", error);
     return null;

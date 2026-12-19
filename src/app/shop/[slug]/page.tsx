@@ -53,20 +53,17 @@ export default async function ProductPage({
   const anyInStock = product.variants.some((variant) => variant.inStock);
 
   // Phase 3: if this product belongs to a site-visible collection, show the
-  // grouped Category → Variety → Size selector instead of the flat dropdown.
+  // grouped Category → Variety → Size selector instead of the flat dropdown —
+  // but only for a single-product collection (e.g. Morocolives, one product with
+  // many variants). Multi-product collections (Marrakech, Al Tayyib) live on
+  // their own /shop/collection/[slug] page; a member product just links there.
   const collection = await getProductCollection(product.id);
-  const selectorCategories: SelectorCategory[] = collection
-    ? collection.categories
-        .map((c) => ({
-          id: c.id,
-          name: c.name,
-          variants: c.variantIds
-            .map((vid) => product.variants.find((v) => v.id === vid))
-            .filter((v): v is (typeof product.variants)[number] => Boolean(v)),
-        }))
-        .filter((c) => c.variants.length > 0)
-    : [];
-  const useCollection = selectorCategories.length > 0;
+  const distinctSlugs = collection
+    ? new Set(collection.categories.flatMap((c) => c.items.map((i) => i.productSlug)))
+    : new Set<string>();
+  const useCollection = collection !== null && distinctSlugs.size === 1;
+  const selectorCategories: SelectorCategory[] = useCollection ? collection!.categories : [];
+  const parentCollection = collection && distinctSlugs.size > 1 ? collection : null;
 
   return (
     <Container className="py-10 lg:py-14">
@@ -143,18 +140,26 @@ export default async function ProductPage({
 
           <div className="mt-8">
             {useCollection ? (
-              <CollectionSelector
-                product={{ slug: product.slug, name: product.name }}
-                categories={selectorCategories}
-              />
+              <CollectionSelector categories={selectorCategories} />
             ) : (
-              <AddToQuote
-                product={{
-                  slug: product.slug,
-                  name: product.name,
-                  variants: product.variants,
-                }}
-              />
+              <>
+                <AddToQuote
+                  product={{
+                    slug: product.slug,
+                    name: product.name,
+                    variants: product.variants,
+                  }}
+                />
+                {parentCollection ? (
+                  <Link
+                    href={`/shop/collection/${parentCollection.slug}`}
+                    className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-olive-800 underline underline-offset-4 hover:text-olive-900"
+                  >
+                    Browse the full {parentCollection.name} collection
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                ) : null}
+              </>
             )}
             {!anyInStock ? (
               <NotifyWhenInStock
