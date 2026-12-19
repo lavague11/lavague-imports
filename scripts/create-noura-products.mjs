@@ -74,19 +74,32 @@ const run = async () => {
       const asset = await prisma.mediaAsset.create({ data: { contentType: ctype(it.imgfile), data: Uint8Array.from(bytes) }, select: { id: true } });
       imageUrl = `/media/${asset.id}`;
     }
+    // Variants: either a grouped `variants` array, or the single parsed size.
+    const variantDefs = Array.isArray(it.variants) && it.variants.length
+      ? it.variants.map((v) => parseSize(v.size))
+      : [{ name: vName, unitsPerCase }];
+    const primaryCase = variantDefs[0].unitsPerCase ?? unitsPerCase;
+
     const desc = `${it.name}${it.brand ? ` — ${it.brand}` : ""}. Imported from the Noura range. Wholesale — price on request.`;
     const product = await prisma.product.create({
       data: {
         slug, name: it.name, brand: it.brand || null, origin: null, description: desc,
         source: SOURCE, isCustom: true, isActive: true, categoryId: catId,
-        casePack: unitsPerCase, imageUrl, images: imageUrl ? [imageUrl] : [], collections: [],
+        casePack: primaryCase, imageUrl, images: imageUrl ? [imageUrl] : [], collections: [],
       },
       select: { id: true },
     });
-    await prisma.productVariant.create({
-      data: { sku, name: vName, productId: product.id, unitsPerCase, retailPriceCents: null, position: 0 },
-    });
-    created.push({ slug, name: it.name, category: catId, hasImage: !!imageUrl, sku });
+    let pos = 0;
+    for (const vd of variantDefs) {
+      let vsku = pos === 0 ? sku : skuFrom(slug) + "-" + (pos + 1);
+      while (existingSkus.has(vsku)) vsku = vsku + "-X";
+      existingSkus.add(vsku);
+      await prisma.productVariant.create({
+        data: { sku: vsku, name: vd.name || "Each", productId: product.id, unitsPerCase: vd.unitsPerCase ?? null, retailPriceCents: null, position: pos },
+      });
+      pos += 1;
+    }
+    created.push({ slug, name: it.name, category: catId, hasImage: !!imageUrl, sku, variants: variantDefs.length });
   }
   writeFileSync(outPath, JSON.stringify(created, null, 1));
   console.log(`Created ${created.length} products (${created.filter((c) => c.hasImage).length} with photo, shown now).`);
