@@ -310,6 +310,42 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
   return seedProducts.find((product) => product.slug === slug) ?? null;
 }
 
+/** A product's grouping (Phase 2/3). Categories list the variant ids that fall
+ *  under them, so the storefront can build a Category → Variety → Size selector.
+ *  Returns null when the product isn't part of a site-visible collection. */
+export interface ProductCollection {
+  slug: string;
+  name: string;
+  categories: { id: string; name: string; variantIds: string[] }[];
+}
+
+export async function getProductCollection(productId: string): Promise<ProductCollection | null> {
+  const prisma = getPrisma();
+  if (!prisma) return null;
+  try {
+    const col = await prisma.collection.findFirst({
+      where: { isActive: true, showOnSite: true, items: { some: { productId } } },
+      include: {
+        categories: {
+          orderBy: { position: "asc" },
+          include: {
+            items: { where: { productId, variantId: { not: null } }, orderBy: { position: "asc" }, select: { variantId: true } },
+          },
+        },
+      },
+    });
+    if (!col) return null;
+    const categories = col.categories
+      .map((c) => ({ id: c.id, name: c.name, variantIds: c.items.map((i) => i.variantId).filter((v): v is string => !!v) }))
+      .filter((c) => c.variantIds.length > 0);
+    if (categories.length === 0) return null;
+    return { slug: col.slug, name: col.name, categories };
+  } catch (error) {
+    onDbError("getProductCollection", error);
+    return null;
+  }
+}
+
 export interface PricedVariant {
   variantId: string;
   sku: string;

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ChevronRight, Truck } from "lucide-react";
 
 import { AddToQuote } from "@/components/cart/add-to-quote";
+import { CollectionSelector, type SelectorCategory } from "@/components/cart/collection-selector";
 import { HalalBadge } from "@/components/catalog/halal-badge";
 import { NotifyWhenInStock } from "@/components/catalog/notify-when-in-stock";
 import { ProductCard } from "@/components/catalog/product-card";
@@ -11,7 +12,7 @@ import { ProductGallery } from "@/components/catalog/product-gallery";
 import { ProductImage } from "@/components/catalog/product-image";
 import { Badge } from "@/components/ui/badge";
 import { Container } from "@/components/ui/container";
-import { getProductBySlug, getProducts, isZabihaMeat, productImages } from "@/lib/catalog";
+import { getProductBySlug, getProductCollection, getProducts, isZabihaMeat, productImages } from "@/lib/catalog";
 import { site } from "@/lib/site";
 
 // Pre-render only the featured products; the full 600+ catalog renders on
@@ -50,6 +51,22 @@ export default async function ProductPage({
   const casePack = product.variants.find((variant) => variant.unitsPerCase);
   const gallery = productImages(product);
   const anyInStock = product.variants.some((variant) => variant.inStock);
+
+  // Phase 3: if this product belongs to a site-visible collection, show the
+  // grouped Category → Variety → Size selector instead of the flat dropdown.
+  const collection = await getProductCollection(product.id);
+  const selectorCategories: SelectorCategory[] = collection
+    ? collection.categories
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          variants: c.variantIds
+            .map((vid) => product.variants.find((v) => v.id === vid))
+            .filter((v): v is (typeof product.variants)[number] => Boolean(v)),
+        }))
+        .filter((c) => c.variants.length > 0)
+    : [];
+  const useCollection = selectorCategories.length > 0;
 
   return (
     <Container className="py-10 lg:py-14">
@@ -125,13 +142,20 @@ export default async function ProductPage({
           ) : null}
 
           <div className="mt-8">
-            <AddToQuote
-              product={{
-                slug: product.slug,
-                name: product.name,
-                variants: product.variants,
-              }}
-            />
+            {useCollection ? (
+              <CollectionSelector
+                product={{ slug: product.slug, name: product.name }}
+                categories={selectorCategories}
+              />
+            ) : (
+              <AddToQuote
+                product={{
+                  slug: product.slug,
+                  name: product.name,
+                  variants: product.variants,
+                }}
+              />
+            )}
             {!anyInStock ? (
               <NotifyWhenInStock
                 productSlug={product.slug}

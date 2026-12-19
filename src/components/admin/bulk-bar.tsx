@@ -59,7 +59,7 @@ export function BulkBar({
     <form
       id="bulk"
       method="post"
-      action="/admin/products/bulk"
+      action="/admin/products/bulk-action"
       className={`${count ? "flex" : "hidden"} fixed inset-x-0 bottom-0 z-40 flex-wrap items-center gap-2 border-t border-olive-200 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:static lg:mt-4 lg:mb-2 lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:shadow-none`}
     >
       <input type="hidden" name="back" value={back} />
