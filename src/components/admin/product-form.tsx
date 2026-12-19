@@ -244,6 +244,8 @@ export function ProductForm({
   const [photos, setPhotos] = useState<Photo[]>(
     (product?.images ?? []).slice(0, 3).map((url, i) => ({ key: `init-${i}`, preview: url, url })),
   );
+  // Full-size preview (lightbox) for a clicked photo thumbnail.
+  const [lightbox, setLightbox] = useState<string | null>(null);
   const [identifying, setIdentifying] = useState(false);
   const [showPopup, setShowPopup] = useState(false);
   const [rows, setRows] = useState<Rows>(emptyRows());
@@ -584,7 +586,7 @@ export function ProductForm({
             {photos.map((p, i) => (
               <div key={p.key} className="relative h-24 w-24 overflow-hidden rounded-lg border border-olive-100 bg-olive-50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.preview} alt="" className="h-full w-full object-cover" />
+                <img src={p.preview} alt="" onClick={() => setLightbox(p.preview)} title="Click to view full size" className="h-full w-full cursor-zoom-in object-cover" />
                 {i === 0 ? <span className="absolute left-1 top-1 rounded bg-olive-900/85 px-1.5 py-0.5 text-[10px] font-medium text-white">Main</span> : (
                   <button type="button" onClick={() => makeMain(p.key)} title="Make main" className="absolute left-1 top-1 rounded bg-white/85 p-0.5 text-olive-600 hover:text-olive-900"><Star className="h-3.5 w-3.5" /></button>
                 )}
@@ -592,6 +594,20 @@ export function ProductForm({
                 {identifying && i === 0 ? <span className="pointer-events-none absolute inset-x-0 h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_8px_2px_rgba(16,185,129,0.6)]" style={{ animation: "lvScanSweep 1.5s ease-in-out infinite" }} /> : null}
               </div>
             ))}
+          </div>
+        ) : null}
+        {lightbox ? (
+          <div
+            onClick={() => setLightbox(null)}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <button type="button" onClick={() => setLightbox(null)} aria-label="Close preview" className="absolute right-4 top-4 rounded-full bg-white/90 p-1.5 text-olive-700 hover:text-olive-900">
+              <X className="h-5 w-5" />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={lightbox} alt="Full-size preview" onClick={(e) => e.stopPropagation()} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl" />
           </div>
         ) : null}
         {aiNote ? <p className="mt-2 text-xs text-olive-500">{aiNote}</p> : null}
