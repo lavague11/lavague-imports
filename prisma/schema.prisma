@@ -101,6 +101,7 @@ model Product {
   variants      ProductVariant[]
   accountPrices AccountProductPrice[]
   pendingPhotos PendingProductPhoto[]
+  collectionItems CollectionItem[]
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
 
@@ -202,7 +203,67 @@ model ProductVariant {
   position Int     @default(0)
 
   quoteItems QuoteItem[]
+  collectionItems CollectionItem[]
 
+  @@index([productId])
+}
+
+// ---------------------------------------------------------------------------
+// Product grouping (reusable). A Collection groups existing products/variants
+// into Categories for a cleaner storefront + catalog, WITHOUT changing how
+// products are stored: items only REFERENCE products/variants, which keep their
+// own id, SKU, inventory, pricing and order history. Cart/orders still use the
+// real productId/variantId.
+// ---------------------------------------------------------------------------
+model Collection {
+  id            String  @id @default(cuid())
+  slug          String  @unique
+  name          String
+  brand         String?
+  description   String?
+  /// Collective/hero photo for the collection (e.g. "/media/<id>").
+  heroImageUrl  String?
+  /// Website + catalog display toggles, independent.
+  showOnSite    Boolean @default(true)
+  showInCatalog Boolean @default(true)
+  /// Catalog/display layout: "grouped" | "category" | "table" | "individual".
+  layout        String  @default("grouped")
+  position      Int     @default(0)
+  isActive      Boolean @default(true)
+  categories    CollectionCategory[]
+  items         CollectionItem[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model CollectionCategory {
+  id           String  @id @default(cuid())
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  name         String
+  heroImageUrl String?
+  position     Int     @default(0)
+  items        CollectionItem[]
+  @@index([collectionId])
+}
+
+model CollectionItem {
+  id           String  @id @default(cuid())
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  categoryId   String?
+  category     CollectionCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  /// The real product this item points at (keeps its own id/SKU/inventory).
+  productId    String
+  product      Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  /// When the item is a specific variant of a shared product (e.g. Morocolives).
+  variantId    String?
+  variant      ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  /// Display label override (e.g. the variety name).
+  label        String?
+  position     Int     @default(0)
+  @@index([collectionId])
+  @@index([categoryId])
   @@index([productId])
 }
 
