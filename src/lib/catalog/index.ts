@@ -191,6 +191,9 @@ export interface ProductQuery {
   /** Free-text match across name, brand, tagline, and country. */
   search?: string;
   featuredOnly?: boolean;
+  /** Product ids to hide — the storefront grid hides multi-product collection
+   *  members and shows one collection card in their place. */
+  excludeProductIds?: string[];
   /** "featured" (default curated order) · "name" · "price-asc" · "price-desc". */
   sort?: ProductSort;
   limit?: number;
@@ -236,6 +239,7 @@ function prismaWhere(query: ProductQuery) {
     ...(query.collectionName ? { collections: { has: query.collectionName } } : {}),
     ...(query.country ? { origin: query.country } : {}),
     ...(query.featuredOnly ? { isFeatured: true } : {}),
+    ...(query.excludeProductIds?.length ? { id: { notIn: query.excludeProductIds } } : {}),
     ...(query.search
       ? {
           OR: [
@@ -430,6 +434,87 @@ export async function getCollectionBySlug(slug: string): Promise<CollectionData 
   } catch (error) {
     onDbError("getCollectionBySlug", error);
     return null;
+  }
+}
+
+/** A storefront collection card for the shop grid — one card standing in for
+ *  all of a collection's member products. */
+export interface CollectionCardData {
+  slug: string;
+  name: string;
+  brand: string | null;
+  heroImageUrl: string | null;
+  productCount: number;
+  /** Member product ids — the grid hides these and shows this card instead. */
+  productIds: string[];
+  /** Primary department (most common among members) — for grid filtering. */
+  categorySlug: string | null;
+  categoryName: string | null;
+  /** Primary origin (most common among members) — for country filtering. */
+  country: string | null;
+  position: number;
+}
+
+function topBy<T>(items: T[], key: (t: T) => string | null | undefined): string | null {
+  const counts = new Map<string, number>();
+  for (const it of items) {
+    const k = key(it);
+    if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestN = 0;
+  for (const [k, n] of counts) if (n > bestN) { best = k; bestN = n; }
+  return best;
+}
+
+/** Multi-product site-visible collections as grid cards, each summarising and
+ *  standing in for its member products. Single-product collections (e.g.
+ *  Morocolives) are excluded — they keep their normal product card. */
+export async function getStorefrontCollections(): Promise<CollectionCardData[]> {
+  const prisma = getPrisma();
+  if (!prisma) return [];
+  try {
+    const cols = await prisma.collection.findMany({
+      where: { isActive: true, showOnSite: true, showInCatalog: true },
+      orderBy: { position: "asc" },
+      select: {
+        slug: true, name: true, brand: true, heroImageUrl: true, position: true,
+        items: {
+          select: {
+            product: {
+              select: { id: true, imageUrl: true, origin: true, category: { select: { slug: true, name: true } } },
+            },
+          },
+        },
+      },
+    });
+    return cols
+      .map((col) => {
+        // Distinct products (items may be variants of the same product).
+        const byId = new Map(col.items.map((i) => [i.product.id, i.product]));
+        const products = [...byId.values()];
+        const productIds = [...byId.keys()];
+        const uniqueImages = products.map((p) => p.imageUrl).filter((u): u is string => !!u);
+        const catSlug = topBy(products, (p) => p.category?.slug);
+        const catName = products.find((p) => p.category?.slug === catSlug)?.category?.name ?? null;
+        return {
+          slug: col.slug,
+          name: col.name,
+          brand: col.brand,
+          heroImageUrl: col.heroImageUrl ?? uniqueImages[0] ?? null,
+          productCount: products.length,
+          productIds,
+          categorySlug: catSlug,
+          categoryName: catName,
+          country: topBy(products, (p) => p.origin),
+          position: col.position,
+        } satisfies CollectionCardData;
+      })
+      // Only consolidate real multi-product collections.
+      .filter((c) => c.productCount > 1);
+  } catch (error) {
+    onDbError("getStorefrontCollections", error);
+    return [];
   }
 }
 

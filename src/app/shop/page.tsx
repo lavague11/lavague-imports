@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { CollectionCard } from "@/components/catalog/collection-card";
 import { CountrySelect } from "@/components/catalog/country-select";
 import { ParamSelect } from "@/components/catalog/param-select";
 import { ProductCard } from "@/components/catalog/product-card";
@@ -17,6 +18,7 @@ import {
   getCountryFilters,
   getProductCount,
   getProducts,
+  getStorefrontCollections,
   type ProductSort,
 } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
@@ -56,12 +58,26 @@ export default async function ShopPage({ searchParams }: PageProps<"/shop">) {
     ? await countryNameForSlug(activeCountrySlug)
     : undefined;
 
+  // Consolidation: outside of a search or the source-collection filter, hide the
+  // members of multi-product collections and show one collection card for each
+  // (filtered to the active department/country). A card only stands in for its
+  // members when that card is actually shown, so no product is ever orphaned.
+  const consolidate = !search && !activeCollectionSlug;
+  const allCollections = consolidate ? await getStorefrontCollections() : [];
+  const shownCollections = allCollections.filter(
+    (c) =>
+      (!activeCategory || c.categorySlug === activeCategory) &&
+      (!countryName || c.country === countryName),
+  );
+  const excludeProductIds = shownCollections.flatMap((c) => c.productIds);
+
   const query = {
     categorySlug: activeCategory,
     collectionName,
     country: countryName,
     search: search || undefined,
     sort,
+    excludeProductIds,
   };
 
   const [categories, collectionFilters, countryFilters, total, products] =
@@ -233,7 +249,7 @@ export default async function ShopPage({ searchParams }: PageProps<"/shop">) {
             </div>
           ) : null}
 
-          {products.length === 0 ? (
+          {products.length === 0 && shownCollections.length === 0 ? (
             <div className="py-20 text-center">
               <h2 className="text-2xl text-olive-900">Nothing matched that</h2>
               <p className="mt-3 text-olive-600">
@@ -250,9 +266,15 @@ export default async function ShopPage({ searchParams }: PageProps<"/shop">) {
               <p className="mt-6 text-sm text-olive-600" aria-live="polite">
                 Showing {shownCount} of {total}
                 {total === 1 ? " product" : " products"}
+                {shownCollections.length
+                  ? ` and ${shownCollections.length} ${shownCollections.length === 1 ? "collection" : "collections"}`
+                  : ""}
                 {search ? ` matching “${search}”` : ""}
               </p>
               <div className="mt-6 grid grid-cols-2 gap-4 sm:gap-6 xl:grid-cols-3">
+                {shownCollections.map((collection) => (
+                  <CollectionCard key={collection.slug} collection={collection} />
+                ))}
                 {products.map((product) => (
                   <ProductCard key={product.id} product={product} />
                 ))}
