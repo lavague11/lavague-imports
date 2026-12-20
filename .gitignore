@@ -60,3 +60,7 @@ Spreadsheets/
 
 # Local migration artifacts (never commit — may contain sensitive data)
 scripts/migrations/backup_*.json
+
+/La Vague Catalog.pdf
+/La Vague Catalog PROOF.pdf
+/catalog-build/catimgs/
