@@ -19,7 +19,7 @@ const run = async () => {
     where: { isActive: true, showOnSite: true },
     select: { slug: true, name: true, heroImageUrl: true,
       items: { orderBy: [{ categoryId: "asc" }, { position: "asc" }],
-        select: { label: true, product: { select: { id: true, name: true } }, variant: { select: { sku: true } } } } },
+        select: { label: true, product: { select: { id: true, name: true, imageUrl: true } }, variant: { select: { sku: true } } } } },
   });
   const bySlug = Object.fromEntries(cols.map((c) => [c.slug, c]));
   const memberIds = new Set();
@@ -103,13 +103,14 @@ const run = async () => {
     variations: moro.variants.map((v) => ({ name: v.name, sku: v.sku })) } : null;
   const bigFor = (slug, title, note) => {
     const c = bySlug[slug]; if (!c) return null;
-    const seen = new Set(); const vars = [];
+    const seen = new Set(); const vars = []; let sampleImg = c.heroImageUrl || null;
     for (const it of c.items) { const key = it.product.id; if (seen.has(key)) continue; seen.add(key);
+      if (!sampleImg && it.product.imageUrl) sampleImg = it.product.imageUrl; // fall back to a sample product photo
       vars.push({ name: (it.label || it.product.name), sku: it.variant?.sku || "" }); }
-    return { name: title, note, imageUrl: c.heroImageUrl, variations: vars };
+    return { name: title, note, imageUrl: sampleImg, variations: vars };
   };
   const bigMarr = bigFor("marrakech-natural-spices", "Marrakesh Natural Spices", "100+ Kinds");
-  const bigTay = bigFor("al-tayyib", "Al Tayyib | Main |", "Spices & Herbs");
+  const bigTay = bigFor("al-tayyib", "Al Tayyeb | Main |", "Spices & Herbs");
 
   const sections = sectionsOrder.map(([key, title, style]) => {
     const s = { key, title, style, grid: buckets[key] || [], big: [] };
