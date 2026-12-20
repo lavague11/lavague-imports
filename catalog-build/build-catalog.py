@@ -60,9 +60,9 @@ class Cat(FPDF):
 def build(tocpages):
     fields=[]
     pdf=Cat(orientation="P",unit="mm",format="Letter"); pdf.set_auto_page_break(False); pdf.set_margins(12,12,12)
-    def qtybox(x,y,w,h,name):
+    def qtybox(x,y,w,h,name,**extra):
         pdf.set_draw_color(*BOX); pdf.set_line_width(0.3); pdf.rect(x,y,w,h)
-        fields.append({"page":pdf.page_no(),"x":x,"y":y,"w":w,"h":h,"name":name})
+        rec={"page":pdf.page_no(),"x":x,"y":y,"w":w,"h":h,"name":name}; rec.update(extra); fields.append(rec)
     startpage={}; fid=[0]
     def fname(sku): fid[0]+=1; return f"qty_{fid[0]}_{re.sub(r'[^A-Za-z0-9]','',sku or 'x')[:16]}"
     # cover
@@ -88,7 +88,14 @@ def build(tocpages):
     pdf.set_font("Helvetica","B",12); pdf.set_text_color(*DARK); pdf.set_x(28); pdf.cell(pdf.epw,7,"Order placed by",new_x="LMARGIN",new_y="NEXT"); pdf.ln(1)
     for lab in ["Business name","Contact","Phone / Email","Date","Delivery address"]:
         y=pdf.get_y(); pdf.set_x(30); pdf.set_font("Helvetica","",10); pdf.set_text_color(70,70,70); pdf.cell(38,7,lab+":")
-        qtybox(70, y+0.5, pdf.w-70-28, 6, fname("cust_"+lab)); pdf.ln(8.5)
+        qtybox(70, y+0.5, pdf.w-70-28, 6, "cust_"+re.sub(r'[^A-Za-z0-9]','',lab)); pdf.ln(8.5)
+    # Auto-calculating grand total of all quantity boxes (read-only, recalcs in Acrobat)
+    pdf.ln(3); yT=pdf.get_y(); pdf.set_x(30); pdf.set_font("Helvetica","B",12); pdf.set_text_color(*DARK); pdf.cell(60,8,"TOTAL ITEMS ORDERED:")
+    TOTJS=("var t=0;for(var i=0;i<this.numFields;i++){var n=this.getNthFieldName(i);"
+           "if(n!=null&&n.indexOf('qty_')==0){var x=parseFloat(this.getField(n).value);if(!isNaN(x))t+=x;}}event.value=t;")
+    qtybox(92, yT+0.5, 34, 8, "order_total_qty", calc=True, js=TOTJS, readonly=True)
+    pdf.set_y(yT+11); pdf.set_x(30); pdf.set_font("Helvetica","I",8.5); pdf.set_text_color(*GREY)
+    pdf.cell(pdf.epw,5,"Total units across all items (auto-calculated). Pricing is quoted on your order.")
     # sections
     for sec in DATA:
         pdf.add_page(); pdf.banner(sec["title"]); startpage[sec["key"]]=pdf.page_no()-2
@@ -158,21 +165,28 @@ acro=DictionaryObject({NameObject("/Fields"):ArrayObject(),NameObject("/NeedAppe
   NameObject("/DA"):TextStringObject("/Helv 8 Tf 0 g"),
   NameObject("/DR"):DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/Helv"):helv})})})
 root[NameObject("/AcroForm")]=w._add_object(acro); acroref=root["/AcroForm"].get_object()
+co_refs=[]
 for f in fields:
     pi=f["page"]-1
     if pi<0 or pi>=len(w.pages): continue
     page=w.pages[pi]
     x0=f["x"]*PT; x1=(f["x"]+f["w"])*PT; y_top=PH-f["y"]*PT; y_bot=PH-(f["y"]+f["h"])*PT
+    ff=1 if f.get("readonly") else 0
     fld=DictionaryObject({NameObject("/FT"):NameObject("/Tx"),NameObject("/T"):TextStringObject(f["name"]),
-      NameObject("/V"):TextStringObject(""),NameObject("/Ff"):NumberObject(0),NameObject("/Subtype"):NameObject("/Widget"),
+      NameObject("/V"):TextStringObject("0" if f.get("calc") else ""),NameObject("/Ff"):NumberObject(ff),NameObject("/Subtype"):NameObject("/Widget"),
       NameObject("/Rect"):ArrayObject([FloatObject(x0),FloatObject(y_bot),FloatObject(x1),FloatObject(y_top)]),
-      NameObject("/DA"):TextStringObject("/Helv 8 Tf 0 g"),NameObject("/F"):NumberObject(4),
+      NameObject("/DA"):TextStringObject("/Helv 9 Tf 0 g" if f.get("calc") else "/Helv 8 Tf 0 g"),NameObject("/F"):NumberObject(4),
       NameObject("/P"):page.indirect_reference,
-      NameObject("/Q"):NumberObject(1)})
+      NameObject("/Q"):NumberObject(1 if not f.get("calc") else 1)})
+    if f.get("calc"):
+        fld[NameObject("/AA")]=DictionaryObject({NameObject("/C"):DictionaryObject({
+            NameObject("/S"):NameObject("/JavaScript"),NameObject("/JS"):TextStringObject(f["js"])})})
     ref=w._add_object(fld)
+    if f.get("calc"): co_refs.append(ref)
     if "/Annots" in page: page[NameObject("/Annots")].append(ref)
     else: page[NameObject("/Annots")]=ArrayObject([ref])
     acroref[NameObject("/Fields")].append(ref)
+if co_refs: acroref[NameObject("/CO")]=ArrayObject(co_refs)
 out=r"C:\Users\La Vague\Desktop\La Vague Imports\La Vague Catalog.pdf"
 with open(out,"wb") as fh: w.write(fh)
 print("saved", os.path.abspath(out), os.path.getsize(out)//1024//1024,"MB","pages",len(w.pages),"fields",len(fields))
