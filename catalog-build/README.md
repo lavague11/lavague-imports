@@ -18,8 +18,8 @@ from live product data.
 - `catalog-data.json` — catalog content (sections in old-catalog TOC order).
 - `hero.webp` — cover image (homepage product lineup).
 - `build-catalog.py` — fpdf2 layout (cover, TOC with page numbers, grid pages,
-  big-variation list pages for Morocolives / Marrakesh Natural Spices / Al Tayyib).
-  Needs `pip install fpdf2 pillow`. Images cache in `catalog-build/catimgs/`.
+  big-variation list pages). Output is a FILLABLE wholesale order form: a Qty text field per SKU (grid + big-lists) and customer-info fields on the TOC page, added via pypdf (AcroForm).
+  Needs `pip install fpdf2 pillow pypdf`. Images cache in `catalog-build/catimgs/`.
 
 ## Layout rules (from the old catalog)
 - Category → brand/line → product, green banners, 3-col grid: photo + name + SKU + case pack.
