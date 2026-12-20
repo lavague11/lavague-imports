@@ -110,7 +110,7 @@ const run = async () => {
     return { name: title, note, imageUrl: sampleImg, variations: vars };
   };
   const bigMarr = bigFor("marrakech-natural-spices", "Marrakesh Natural Spices", "100+ Kinds");
-  const bigTay = bigFor("al-tayyib", "Al Tayyeb | Main |", "Spices & Herbs");
+  const bigTay = bigFor("al-tayyib", "Al Tayeb | Main |", "Spices & Herbs");
 
   const sections = sectionsOrder.map(([key, title, style]) => {
     const s = { key, title, style, grid: buckets[key] || [], big: [] };
