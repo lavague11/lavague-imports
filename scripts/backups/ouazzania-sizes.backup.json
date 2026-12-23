@@ -1,0 +1,65 @@
+[
+ {
+  "id": "var_extra-virgin-olive-oil-el-ouazzania-500-ml",
+  "sku": "HOEV1/2",
+  "name": "500 ml",
+  "unitsPerCase": null,
+  "inStock": true,
+  "position": 2,
+  "productId": "prod_extra-virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_extra-virgin-olive-oil-el-ouazzania-2l",
+  "sku": "HOEV2",
+  "name": "500 mL",
+  "unitsPerCase": 12,
+  "inStock": true,
+  "position": 0,
+  "productId": "prod_extra-virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_extra-virgin-olive-oil-el-ouazzania-750-ml",
+  "sku": "HOEV750",
+  "name": "750 ml",
+  "unitsPerCase": null,
+  "inStock": true,
+  "position": 1,
+  "productId": "prod_extra-virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_virgin-olive-oil-el-ouazzania-1l",
+  "sku": "HOV1",
+  "name": "1l",
+  "unitsPerCase": null,
+  "inStock": true,
+  "position": 1,
+  "productId": "prod_virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_virgin-olive-oil-el-ouazzania-500ml",
+  "sku": "HOV1/2",
+  "name": "500ml",
+  "unitsPerCase": 30,
+  "inStock": true,
+  "position": 2,
+  "productId": "prod_virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_virgin-olive-oil-el-ouazzania-2l",
+  "sku": "HOV2",
+  "name": "500 mL",
+  "unitsPerCase": 30,
+  "inStock": true,
+  "position": 0,
+  "productId": "prod_virgin-olive-oil-el-ouazzania-2l"
+ },
+ {
+  "id": "var_olive-oil-virgin-el-ouazzania-5l",
+  "sku": "HOV5",
+  "name": "5 L",
+  "unitsPerCase": 6,
+  "inStock": true,
+  "position": 0,
+  "productId": "prod_olive-oil-virgin-el-ouazzania-5l"
+ }
+]

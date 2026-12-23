@@ -34,7 +34,9 @@ const run = async () => {
   });
   const MORO = "prod_morocolives-harissa-2-11-lbs";
   const SKIP = new Set(["Ouazzania Olive Oil"]); // thin generic duplicate of El Ouazzania
-  const pool = all.filter((p) => !memberIds.has(p.id) && p.id !== MORO && !SKIP.has(p.name));
+  // El Ouazzania is rendered as a curated small-family page, so keep it out of the grids.
+  const pool = all.filter((p) => !memberIds.has(p.id) && p.id !== MORO && !SKIP.has(p.name)
+    && !low(p.name).includes("ouazzania"));
 
   // Section routing: first matching rule wins. cat = categoryId.
   const route = (p) => {

@@ -7,7 +7,9 @@ from pypdf.generic import (DictionaryObject, ArrayObject, NameObject, TextString
 SP=os.path.dirname(os.path.abspath(__file__)); IMG=os.path.join(SP,"catimgs"); os.makedirs(IMG,exist_ok=True)
 FD=os.path.join(SP,"fonts")
 HERO=os.path.join(SP,"hero.webp")
-if not os.path.exists(HERO): HERO=os.path.join(SP,"..","catalog-build","hero.webp") if os.path.exists(os.path.join(SP,"..","catalog-build","hero.webp")) else None
+if not os.path.exists(HERO):
+    _alt=os.path.join(SP,"..","hero.webp")   # catalog-build/hero.webp
+    HERO=_alt if os.path.exists(_alt) else None
 # palette
 OLIVE=(70,85,54); MUTED=(129,147,79); CHAR=(37,37,37); IVORY=(250,248,243); LINE=(205,208,195)
 
@@ -29,10 +31,23 @@ def fetch(url):
         except Exception: _c[url]=None; return None
     try:
         im=Image.open(dest).convert("RGBA"); bg=Image.new("RGBA",im.size,(255,255,255,255)); bg.alpha_composite(im)
-        rgb=bg.convert("RGB"); m=560/max(rgb.size)
+        rgb=autocrop(bg.convert("RGB")); m=640/max(rgb.size)
         if m<1: rgb=rgb.resize((int(rgb.width*m),int(rgb.height*m)))
-        j=dest+".jpg"; rgb.save(j,"JPEG",quality=82); _c[url]=j; return j
+        j=dest+".jpg"; rgb.save(j,"JPEG",quality=84); _c[url]=j; return j
     except Exception: _c[url]=None; return None
+
+def autocrop(im,thresh=243):
+    # trim near-white border so the product fills the frame; keep a small pad
+    try:
+        g=im.convert("L"); mask=g.point(lambda p:255 if p<thresh else 0)
+        bbox=mask.getbbox()
+        if not bbox: return im
+        pad=max(2,int(0.025*max(im.size)))
+        x0=max(0,bbox[0]-pad); y0=max(0,bbox[1]-pad)
+        x1=min(im.width,bbox[2]+pad); y1=min(im.height,bbox[3]+pad)
+        if x1-x0<10 or y1-y0<10: return im
+        return im.crop((x0,y0,x1,y1))
+    except Exception: return im
 
 def s(t):
     if t is None: return ""
@@ -81,123 +96,169 @@ if h:
     im=Image.open(h); w=pdf.w; hh=w*im.height/im.width; pdf.image(h,x=0,y=pdf.h-hh-6,w=w)
 
 # ---------- STANDARD GRID (Couscous & Pasta) ----------
+# Spec 5 info block per SKU: BRAND / Product name / size - N/case / SKU / Cases box
 cat=json.load(open(os.path.join(SP,"catalog-data.json"),encoding="utf-8"))["sections"]
 pasta=next(s0 for s0 in cat if s0["key"]=="pasta")["grid"][:9]
+
+def clean_name(nm,brand):
+    x=nm or ""
+    if brand: x=re.sub(re.escape(brand),"",x,flags=re.I)
+    x=re.sub(r'\b\d+(\.\d+)?\s*(kg|g|l|ml|oz|lb)\b',"",x,flags=re.I)  # strip trailing size token
+    x=re.sub(r'\b\d+\s*[x\u00d7]\s*\d+.*$',"",x,flags=re.I)
+    x=re.sub(r'\s+'," ",x).strip(" -\u00b7")
+    return x or (nm or "")
+
 pdf.add_page(); heading("Pantry","Couscous & Pasta")
-COLS=3; cw=EPW/COLS; imgsz=50; rowh=78; col=0; top=pdf.get_y()
-for p in pasta:
-    if col==0: top=pdf.get_y()
-    x=M+col*cw
+# fixed-offset cards: image box on top, text block at fixed y-offsets so rows never collide
+COLS=3; cw=EPW/COLS; IMG_BOX=42; CARD_H=74; GUT=5; col=0; top=pdf.get_y()
+def grid_card(x,top,p):
     im=fetch(p.get("imageUrl"))
     if im:
         try:
-            I=Image.open(im); ar=I.height/I.width; w=imgsz; hh=imgsz*ar
-            if hh>imgsz: hh=imgsz; w=imgsz/ar
-            pdf.image(im,x=x+(cw-w)/2,y=top,w=w,h=hh)
+            I=Image.open(im); ar=I.height/I.width; w=IMG_BOX; hh=IMG_BOX*ar
+            if hh>IMG_BOX: hh=IMG_BOX; w=IMG_BOX/ar
+            pdf.image(im,x=x+(cw-GUT-w)/2,y=top+(IMG_BOX-hh)/2,w=w,h=hh)
         except Exception: pass
-    yy=top+imgsz+2
-    pdf.set_xy(x,yy); pdf.set_font("Inter","B",8.5); pdf.set_text_color(*MUTED)
-    pdf.cell(cw-4,4,(p.get("brand") or "").upper()[:26])
-    yy+=4.2; pdf.set_xy(x,yy); pdf.set_font("Inter","B",11.5); pdf.set_text_color(*CHAR)
-    nm=re.sub(r'\s+\d+.*$','',p["name"]).strip()
-    pdf.multi_cell(cw-4,4.6,s(nm)[:46]); yy=pdf.get_y()+1
-    v=p["variants"][0]
-    spec=f"{v['name']}" + (f"  -  {v['upc']} per case" if v.get("upc") else "")
-    pdf.set_xy(x,yy); pdf.set_font("Inter","",9.3); pdf.set_text_color(*CHAR); pdf.cell(cw-4,4.2,s(spec)); yy+=4.4
-    pdf.set_xy(x,yy); pdf.set_font("Inter","",8.6); pdf.set_text_color(*MUTED); pdf.cell(cw-20,4.2,"SKU "+s(v["sku"]))
-    pdf.set_font("Inter","B",8.6); pdf.set_text_color(*OLIVE); pdf.set_xy(x+cw-26,yy); pdf.cell(12,4.2,"Cases",align="R")
-    casebox(x+cw-13,yy-0.5,11,5,v["sku"],nid())
+    tx=x; tw=cw-GUT
+    brand=(p.get("brand") or "").strip()
+    yb=top+IMG_BOX+3
+    if brand:
+        pdf.set_xy(tx,yb); pdf.set_font("Inter","B",7.8); pdf.set_text_color(*MUTED); pdf.cell(tw,3.6,brand.upper()[:28])
+    # product name: fixed 2-line box starting just below brand slot
+    pdf.set_xy(tx,yb+3.8); pdf.set_font("Inter","B",11); pdf.set_text_color(*CHAR)
+    nm=s(clean_name(p["name"],brand))
+    pdf.multi_cell(tw,4.5,(nm[:44]+("\u2026" if len(nm)>44 else "")),align="L")
+    v=p["variants"][0]; size=s(v.get("name") or ""); pc=v.get("upc")
+    pack=(f"{size}  \u00b7  {pc}/case" if pc else (f"{size}  \u00b7  case pack TBD" if size else "case pack TBD"))
+    ys=top+IMG_BOX+18          # fixed, below the 2-line name box
+    pdf.set_xy(tx,ys); pdf.set_font("InterMed","",9.2)
+    (pdf.set_text_color(*CHAR) if pc else pdf.set_text_color(*MUTED)); pdf.cell(tw,4.2,pack)
+    yk=ys+5.4
+    pdf.set_xy(tx,yk); pdf.set_font("Inter","",8.2); pdf.set_text_color(*MUTED); pdf.cell(tw-18,4.4,"SKU "+s(v["sku"]))
+    pdf.set_font("Inter","B",8); pdf.set_text_color(*OLIVE); pdf.set_xy(tx+tw-30,yk); pdf.cell(14,4.4,"Cases",align="R")
+    casebox(tx+tw-15,yk-0.4,13,5.2,v["sku"],nid())
+for p in pasta:
+    if col==0: top=pdf.get_y()
+    grid_card(M+col*cw, top, p)
     col+=1
-    if col==COLS: col=0; pdf.set_y(top+rowh)
+    if col==COLS: col=0; pdf.set_y(top+CARD_H)
     else: pdf.set_y(top)
 
 # ---------- SMALL FAMILY (El Ouazzania) ----------
+# Curated lineup per owner (DB size fields are unreliable; SKU encodes the true size).
+# Virgin: 1 L, 2 L   |   Extra Virgin: 2 L
 oil=next(s0 for s0 in cat if s0["key"]=="oliveoil")["grid"]
-ouaz=[p for p in oil if "ouazzania" in (p["name"]+" "+(p.get("brand") or "")).lower()]
+def img_for_sku(sku):
+    for p in oil:
+        for v in p.get("variants",[]):
+            if v.get("sku")==sku: return p.get("imageUrl")
+    return None
+OUAZ_FAM=[
+    {"name":"Virgin Olive Oil","img":"HOV5","variants":[("1 L","HOV1"),("2 L","HOV2"),("5 L","HOV5")]},
+    {"name":"Extra Virgin Olive Oil","img":"HOEV2","variants":[("2 L","HOEV2")]},
+]
 pdf.add_page(); heading("Olive Oil","El Ouazzania")
 pdf.set_x(M); pdf.set_font("InterMed","",11); pdf.set_text_color(*CHAR)
-pdf.multi_cell(EPW,5,"Cold-pressed Moroccan olive oil. One family, multiple sizes - each its own SKU and case pack."); pdf.ln(3)
-COLS=3; cw=EPW/COLS; imgsz=56; rowh=92; col=0; top=pdf.get_y()
-for p in ouaz[:6]:
-    if col==0: top=pdf.get_y()
+pdf.multi_cell(EPW,5,"Cold-pressed Moroccan olive oil. One family, multiple sizes - each its own SKU and case pack."); pdf.ln(4)
+COLS=3; cw=EPW/COLS; imgsz=58; col=0; top=pdf.get_y()
+for p in OUAZ_FAM:
     x=M+col*cw
-    im=fetch(p.get("imageUrl"))
+    im=fetch(img_for_sku(p["img"]))
     if im:
         try:
             I=Image.open(im); ar=I.height/I.width; w=imgsz; hh=imgsz*ar
             if hh>imgsz: hh=imgsz; w=imgsz/ar
-            pdf.image(im,x=x+(cw-w)/2,y=top,w=w,h=hh)
+            pdf.image(im,x=x+(cw-4-w)/2,y=top+(imgsz-hh)/2,w=w,h=hh)
         except Exception: pass
-    yy=top+imgsz+2
-    pdf.set_xy(x,yy); pdf.set_font("Inter","B",11.5); pdf.set_text_color(*CHAR)
-    nm=re.sub(r'(?i)\bel ouazzania\b','',p["name"]); nm=re.sub(r'\s+\d+l.*$','',nm).strip() or "Olive Oil"
-    pdf.multi_cell(cw-4,4.6,s(nm)[:40]); yy=pdf.get_y()+1
-    for v in p["variants"][:3]:
-        spec=f"{v['name']}"+(f"  -  {v['upc']}/case" if v.get("upc") else "")
-        pdf.set_xy(x,yy); pdf.set_font("Inter","",9.2); pdf.set_text_color(*CHAR); pdf.cell(cw-4,4.2,s(spec)); yy+=4.2
-        pdf.set_xy(x,yy); pdf.set_font("Inter","",8.4); pdf.set_text_color(*MUTED); pdf.cell(cw-22,4.2,"SKU "+s(v["sku"]))
-        pdf.set_font("Inter","B",8.2); pdf.set_text_color(*OLIVE); pdf.set_xy(x+cw-26,yy); pdf.cell(12,4.2,"Cases",align="R")
-        casebox(x+cw-13,yy-0.5,11,4.6,v["sku"],nid()); yy+=5.4
+    yy=top+imgsz+3
+    pdf.set_xy(x,yy); pdf.set_font("Inter","B",12); pdf.set_text_color(*CHAR)
+    pdf.multi_cell(cw-4,5,s(p["name"])[:40]); yy=pdf.get_y()+1.5
+    for size,sku in p["variants"]:
+        pdf.set_xy(x,yy); pdf.set_font("InterMed","",10); pdf.set_text_color(*CHAR); pdf.cell(cw-4,4.4,f"{size}  \u00b7  case pack TBD"); yy+=4.6
+        pdf.set_xy(x,yy); pdf.set_font("Inter","",8.4); pdf.set_text_color(*MUTED); pdf.cell(cw-24,4.4,"SKU "+s(sku))
+        pdf.set_font("Inter","B",8.2); pdf.set_text_color(*OLIVE); pdf.set_xy(x+cw-28,yy); pdf.cell(13,4.4,"Cases",align="R")
+        casebox(x+cw-14,yy-0.5,12,5,sku,nid()); yy+=6.4
     col+=1
-    if col==COLS: col=0; pdf.set_y(top+rowh)
-    else: pdf.set_y(top)
 
-# ---------- LARGE FAMILY helper ----------
+# ---------- LARGE FAMILY helper (clean aligned-column table) ----------
+# Columns: PRODUCT (name + SKU subline) | SIZE | PER CASE | CASES (fillable box, right)
 def big_family(kicker,title,repimg,groups,note=None):
-    ITEM_H=8.6; SUB_H=9.0; PER_PAGE=22; cw=EPW/2
+    NAME_W=108                 # product name column width
+    SIZE_X=M+112               # size column
+    CASE_X=M+146               # units-per-case column
+    BOX_W=15; BOX_X=M+EPW-BOX_W # fillable Cases box, far right
+    ROW_H=8.6; SUB_H=11.0; HDR_H=7.0
+    BOTTOM=pdf.h-18            # keep clear of footer
+    shade=[False]
+
+    def col_header(y):
+        pdf.set_font("Inter","B",7.5); pdf.set_text_color(*MUTED)
+        pdf.set_xy(M,y);      pdf.cell(NAME_W,4,"PRODUCT")
+        pdf.set_xy(SIZE_X,y); pdf.cell(32,4,"SIZE")
+        pdf.set_xy(CASE_X,y); pdf.cell(30,4,"PER CASE")
+        pdf.set_xy(BOX_X-18,y);pdf.cell(BOX_W+18,4,"CASES",align="R")
+        pdf.set_draw_color(*OLIVE); pdf.set_line_width(0.5); pdf.line(M,y+5.4,M+EPW,y+5.4)
+
+    def draw_sub(y,text):
+        pdf.set_font("Playfair","",13.5); pdf.set_text_color(*OLIVE)
+        pdf.set_xy(M,y+2.2); pdf.cell(EPW,6,text)
+        pdf.set_draw_color(*LINE); pdf.set_line_width(0.3); pdf.line(M,y+9.2,M+EPW,y+9.2)
+
+    def draw_item(y,it):
+        if shade[0]:
+            pdf.set_fill_color(244,242,233); pdf.rect(M-1.5,y-0.8,EPW+3,ROW_H,"F")
+        shade[0]=not shade[0]
+        # product name + SKU subline
+        pdf.set_xy(M,y+0.3); pdf.set_font("Inter","B",10); pdf.set_text_color(*CHAR)
+        pdf.cell(NAME_W,4.6,s(it["label"])[:60])
+        if it.get("sku"):
+            pdf.set_xy(M,y+4.6); pdf.set_font("Inter","",6.8); pdf.set_text_color(*MUTED)
+            pdf.cell(NAME_W,3.4,"SKU "+s(it["sku"]))
+        vy=y+2.0  # vertically center size/per-case against the two-line name
+        pdf.set_font("InterMed","",9.5); pdf.set_text_color(*CHAR)
+        pdf.set_xy(SIZE_X,vy); pdf.cell(32,4.6,s(it.get("size")) or "--")
+        pc=it.get("upc"); pdf.set_xy(CASE_X,vy); pdf.cell(30,4.6,(str(pc) if pc else "--"))
+        casebox(BOX_X,y+0.9,BOX_W,6,it.get("sku"),nid())
+
+    # flatten groups into an ordered block stream, then flow across pages
     blocks=[]
     for g in groups:
         blocks.append(("sub",g["sub"]))
         for it in g["items"]: blocks.append(("item",it))
-    # paginate ~PER_PAGE items/page
-    pages=[]; cur=[]; n=0
-    for b in blocks:
-        cur.append(b)
-        if b[0]=="item":
-            n+=1
-            if n>=PER_PAGE: pages.append(cur); cur=[]; n=0
-    if cur: pages.append(cur)
-    # push a trailing subhead (orphan) to next page
-    for i in range(len(pages)-1):
-        while pages[i] and pages[i][-1][0]=="sub":
-            pages[i+1].insert(0,pages[i].pop())
-    def bh(b): return SUB_H if b[0]=="sub" else ITEM_H
-    def draw_sub(x,y,text):
-        pdf.set_xy(x,y+1); pdf.set_font("Playfair","",13); pdf.set_text_color(*OLIVE); pdf.cell(cw-4,6,text)
-        pdf.set_draw_color(*LINE); pdf.set_line_width(0.3); pdf.line(x,y+7.6,x+cw-6,y+7.6)
-    def draw_item(x,y,it):
-        pdf.set_xy(x,y); pdf.set_font("Inter","B",10); pdf.set_text_color(*CHAR); pdf.cell(cw-34,5,s(it["label"])[:34])
-        pdf.set_font("Inter","",8.2); pdf.set_text_color(*MUTED)
-        spec=(it.get("size") or "")+(f" - {it['upc']}/cs" if it.get("upc") else "")
-        pdf.set_xy(x,y+4.4); pdf.cell(cw-34,3.6,s(spec)[:28]+("   SKU "+s(it["sku"]) if it.get("sku") else ""))
-        pdf.set_font("Inter","B",7.6); pdf.set_text_color(*OLIVE); pdf.set_xy(x+cw-24,y); pdf.cell(9,4,"Cases",align="R")
-        casebox(x+cw-14,y+0.2,11,5,it.get("sku"),nid())
-    for pi,pb in enumerate(pages):
-        pdf.add_page(); heading(kicker, title if pi==0 else title+" (cont.)")
-        colStart=pdf.get_y()
-        if pi==0:
-            ytop=colStart; himg=fetch(repimg)
+
+    y=[0.0]
+    def start_page(cont):
+        pdf.add_page(); heading(kicker, title if not cont else title+" (cont.)")
+        yy=pdf.get_y()
+        if not cont:
+            himg=fetch(repimg)
             if himg:
                 try:
                     I=Image.open(himg); w=38; hh=w*I.height/I.width
-                    if hh>42: hh=42; w=hh*I.width/I.height
-                    pdf.image(himg,x=M,y=ytop,w=w)
-                except Exception: pass
-            pdf.set_xy(M+46,ytop+2); pdf.set_font("InterMed","",10.5); pdf.set_text_color(*CHAR)
-            if note: pdf.multi_cell(EPW-48,4.8,note)
-            colStart=max(pdf.get_y(), ytop+44)+2
-        # balance columns by height
-        total=sum(bh(b) for b in pb); acc=0; split=len(pb)
-        for i,b in enumerate(pb):
-            if acc>=total/2: split=i; break
-            acc+=bh(b)
-        if split>0 and pb[split-1][0]=="sub": split-=1
-        if split<=0: split=1
-        for ci,colblocks in enumerate([pb[:split], pb[split:]]):
-            x=M+ci*cw; y=colStart
-            for b in colblocks:
-                if b[0]=="sub": draw_sub(x,y,b[1]); y+=SUB_H
-                else: draw_item(x,y,b[1]); y+=ITEM_H
+                    if hh>44: hh=44; w=hh*I.width/I.height
+                    pdf.image(himg,x=M,y=yy,w=w)
+                    pdf.set_xy(M+46,yy+2)
+                except Exception: pdf.set_xy(M,yy)
+            else: pdf.set_xy(M,yy)
+            if note:
+                pdf.set_font("InterMed","",10.5); pdf.set_text_color(*CHAR)
+                pdf.multi_cell(EPW-48 if himg else EPW,4.8,note)
+            yy=max(pdf.get_y(), (yy+46) if himg else pdf.get_y())+3
+        col_header(yy); yy+=HDR_H+1.5
+        y[0]=yy; shade[0]=False
+
+    start_page(False)
+    i=0
+    while i<len(blocks):
+        kind,payload=blocks[i]
+        h=SUB_H if kind=="sub" else ROW_H
+        # page break; never leave a subhead orphaned at the very bottom
+        need=h+(ROW_H if kind=="sub" else 0)
+        if y[0]+need>BOTTOM:
+            start_page(True)
+        if kind=="sub": draw_sub(y[0],payload); y[0]+=SUB_H
+        else:           draw_item(y[0],payload); y[0]+=ROW_H
+        i+=1
 
 # Morocolives
 moro=json.load(open(os.path.join(SP,"cat-morocolives.json"),encoding="utf-8"))
@@ -229,11 +290,12 @@ def fixsize(sz):  # Marrakesh sizes stored as "12.8 oz" (case.unit) -> "8 oz"
 mk=sp["marrakech-natural-spices"]
 for g in mk["groups"]:
     for it in g["items"]: it["size"]=fixsize(it["size"])
-big_family("Spice & Herbs","Marrakesh Natural Spices", rep(mk), mk["groups"],
-           "100+ natural spices, herbs and blends - whole, ground, peppers, blends, salts and specialty. 8 oz jars, 12 per case.")
+# Al Tayeb first; Marrakesh moved to the back of the catalog (owner request)
 ty=sp["al-tayyib"]
 big_family("Spice & Herbs","Al Tayeb", rep(ty), ty["groups"],
            "Tayeb spices, herbs and blends from Tunisia. Each variety its own SKU and case pack.")
+big_family("Spice & Herbs","Marrakesh Natural Spices", rep(mk), mk["groups"],
+           "100+ natural spices, herbs and blends - whole, ground, peppers, blends, salts and specialty. 8 oz jars, 12 per case.")
 
 tmp=os.path.join(SP,"_redesign_tmp.pdf"); pdf.output(tmp)
 # add Cases form fields

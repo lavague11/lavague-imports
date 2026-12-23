@@ -63,4 +63,11 @@ scripts/migrations/backup_*.json
 
 /La Vague Catalog.pdf
 /La Vague Catalog PROOF.pdf
+/La Vague Catalog REDESIGN SAMPLE.pdf
 /catalog-build/catimgs/
+# Regenerable catalog build artifacts (rebuilt from the live DB via the dump scripts)
+/catalog-build/redesign/catimgs/
+/catalog-build/redesign/_*.pdf
+/catalog-build/redesign/catalog-data.json
+/catalog-build/redesign/cat-morocolives.json
+/catalog-build/redesign/spice-redesign.json
