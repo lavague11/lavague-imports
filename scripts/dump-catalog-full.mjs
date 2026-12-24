@@ -27,8 +27,10 @@ const run = async () => {
     for (const it of bySlug[slug]?.items ?? []) memberIds.add(it.product.id);
   }
 
+  // Include products WITHOUT an image too: they are split into `more` (photo to
+  // follow) per section so every active SKU is orderable.
   const all = await prisma.product.findMany({
-    where: { isActive: true, imageUrl: { not: null } },
+    where: { isActive: true },
     select: { id: true, name: true, brand: true, origin: true, imageUrl: true, categoryId: true,
       variants: { orderBy: { position: "asc" }, select: { name: true, sku: true, unitsPerCase: true } } },
   });
@@ -89,14 +91,15 @@ const run = async () => {
 
   // Olives/broth: split from pantry + olives-pickles
   const buckets = {};
-  for (const [k] of sectionsOrder) buckets[k] = [];
+  for (const [k] of sectionsOrder) buckets[k] = { grid: [], more: [] };
   for (const p of pool) {
     let key;
     if (p.categoryId === "cat_olives-pickles") key = "olives";
     else if (p.categoryId === "cat_pantry" && has(p, "broth", "bouillon", "soup", "stock", "cube", "harira")) key = "broth";
     else key = route(p);
-    (buckets[key] ??= []).push({ name: p.name, brand: p.brand, imageUrl: p.imageUrl,
-      variants: p.variants.map((v) => ({ name: v.name, sku: v.sku, unitsPerCase: v.unitsPerCase })) });
+    const entry = { name: p.name, brand: p.brand, imageUrl: p.imageUrl,
+      variants: p.variants.map((v) => ({ name: v.name, sku: v.sku, unitsPerCase: v.unitsPerCase })) };
+    (buckets[key] ??= { grid: [], more: [] })[p.imageUrl ? "grid" : "more"].push(entry);
   }
 
   // Big-list entries
@@ -115,15 +118,19 @@ const run = async () => {
   const bigTay = bigFor("al-tayyib", "Al Tayeb | Main |", "Spices & Herbs");
 
   const sections = sectionsOrder.map(([key, title, style]) => {
-    const s = { key, title, style, grid: buckets[key] || [], big: [] };
+    const b = buckets[key] || { grid: [], more: [] };
+    const s = { key, title, style, grid: b.grid || [], more: b.more || [], big: [] };
     if (key === "olives" && bigMoro) s.big.push(bigMoro);
     if (key === "spices") { if (bigMarr) s.big.push(bigMarr); if (bigTay) s.big.push(bigTay); }
     return s;
-  }).filter((s) => s.grid.length || s.big.length);
+  }).filter((s) => s.grid.length || s.more.length || s.big.length);
 
   writeFileSync(out, JSON.stringify({ sections }, null, 1));
   console.log("sections:");
-  for (const s of sections) console.log(`  ${s.title}: ${s.grid.length} grid` + (s.big.length ? ` + ${s.big.length} big-list` : ""));
+  let moreTot = 0;
+  for (const s of sections) { moreTot += s.more.length;
+    console.log(`  ${s.title}: ${s.grid.length} grid` + (s.more.length ? ` + ${s.more.length} more(no photo)` : "") + (s.big.length ? ` + ${s.big.length} big-list` : "")); }
+  console.log("total more(no-photo) products:", moreTot);
   await prisma.$disconnect();
 };
 run().catch(async (e) => { console.error(e); await prisma.$disconnect(); process.exit(1); });

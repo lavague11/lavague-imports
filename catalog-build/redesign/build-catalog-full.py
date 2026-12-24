@@ -255,7 +255,9 @@ def big_family(kicker,title,repimg,groups,note=None,bookmark_level=0):
         if shade[0]:
             pdf.set_fill_color(244,242,233); pdf.rect(M-1.5,y-0.8,EPW+3,ROW_H,"F")
         shade[0]=not shade[0]
-        pdf.set_xy(M,y+0.3); pdf.set_font("Inter","B",10); pdf.set_text_color(*CHAR); pdf.cell(NAME_W,4.6,s(it["label"])[:60])
+        pdf.set_xy(M,y+0.3); pdf.set_font("Inter","B",10); pdf.set_text_color(*CHAR)
+        _lbl=s(it["label"]); _lbl=_lbl[:50]+("\u2026" if len(_lbl)>50 else "")
+        pdf.cell(NAME_W,4.6,_lbl)
         if it.get("sku"):
             pdf.set_xy(M,y+4.6); pdf.set_font("Inter","",6.8); pdf.set_text_color(*MUTED); pdf.cell(NAME_W,3.4,"SKU "+s(it["sku"]))
         vy=y+2.0
@@ -335,6 +337,17 @@ def rep(coll):
     return None
 
 # ---------------- RENDER SECTIONS ----------------
+MORE_GROUPS=[]  # active products without a photo yet -> consolidated "Additional Items"
+def collect_more(title,products):
+    items=[]
+    for p in products:
+        brand=(p.get("brand") or "").strip()
+        base=clean_name(p["name"],brand)
+        lbl=(brand+" "+base).strip() if brand else base
+        for v in (p.get("variants") or [{}]):
+            items.append({"label":lbl,"size":v.get("name"),"upc":v.get("unitsPerCase"),"sku":v.get("sku")})
+    if items: MORE_GROUPS.append({"sub":title,"items":items})
+
 for s0 in cat:
     key=s0["key"]; title=s0["title"]; kick=KICK.get(key,"La Vague Imports")
     grid=s0.get("grid",[])
@@ -351,6 +364,12 @@ for s0 in cat:
                    "Tayeb spices, herbs and blends. Each variety its own SKU and case pack.",1)
     else:
         render_grid(kick,title,grid)
+    collect_more(title, s0.get("more",[]))
+
+# Additional items (active, photo to follow) - grouped by section
+if MORE_GROUPS:
+    big_family("Catalogue","Additional Items", None, MORE_GROUPS,
+               "More products we carry - fully orderable now; product photos are being added. Grouped by category.",0)
 
 # Marrakesh at the very back
 mk=sp["marrakech-natural-spices"]
