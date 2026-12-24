@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // A single pending review photo = ONE listing with Approve / Decline. The
-// Enhance action runs the Add Product gpt-image enhancer on this photo, previews
-// the result IN PLACE (enhanced image swapped in, with a small "before" inset),
-// and on Keep REPLACES this same listing's image — it never creates a second
-// card. Undo reverts; errors are shown. Nothing goes live here.
+// Enhance action runs the Add Product gpt-image enhancer on this photo, shows a
+// side-by-side BEFORE / AFTER preview, and on Accept REPLACES this listing's
+// image. While enhancing we show a glowing 0→100 progress bar (the OpenAI edit
+// takes ~20s). Undo reverts; errors are shown. Nothing goes live here.
 
 type Conf = "high" | "medium" | "low" | string;
 
@@ -35,8 +35,6 @@ export function PhotoTile(props: PhotoTileProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [enhanced, setEnhanced] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const busy = phase === "loading" || phase === "saving";
 
   async function runEnhance() {
     setPhase("loading");
@@ -80,30 +78,41 @@ export function PhotoTile(props: PhotoTileProps) {
     }
   }
 
-  const shownImage = phase === "preview" && enhanced ? enhanced : props.mediaUrl;
+  const isPreview = phase === "preview" && !!enhanced;
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-olive-100 bg-white">
       <div className="relative flex h-44 items-center justify-center border-b border-olive-50 bg-olive-50/40 p-2">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={shownImage} alt={props.productName} className="max-h-40 max-w-full object-contain" />
-        <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
-          {phase === "preview" ? "enhanced" : props.width ? `${props.width}×${props.height ?? "?"}` : "photo"}
-        </span>
-        {props.isEnhanced && phase !== "preview" ? (
-          <span className="absolute right-1.5 top-1.5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-medium text-white">✨</span>
-        ) : null}
-        {/* small "before" inset while previewing */}
-        {phase === "preview" ? (
-          <div className="absolute bottom-1.5 right-1.5 rounded border border-white bg-white shadow">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={props.mediaUrl} alt="before" className="h-12 w-12 object-contain" />
-            <span className="block bg-black/55 text-center text-[8px] text-white">before</span>
+        {isPreview ? (
+          <div className="flex h-full w-full items-stretch gap-1.5">
+            <figure className="relative flex flex-1 items-center justify-center rounded border border-olive-100 bg-white p-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={props.mediaUrl} alt="before" className="max-h-full max-w-full object-contain opacity-90" />
+              <figcaption className="absolute bottom-0 left-0 right-0 bg-black/55 text-center text-[9px] font-medium text-white">before</figcaption>
+            </figure>
+            <figure className="relative flex flex-1 items-center justify-center rounded border-2 border-indigo-300 bg-white p-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={enhanced!} alt="after" className="max-h-full max-w-full object-contain" />
+              <figcaption className="absolute bottom-0 left-0 right-0 bg-indigo-700/80 text-center text-[9px] font-medium text-white">after ✨</figcaption>
+            </figure>
           </div>
-        ) : null}
-        {busy ? (
-          <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white/75 text-xs font-medium text-indigo-700">
-            <Spinner /> {phase === "loading" ? "Enhancing…" : "Saving…"}
+        ) : (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={props.mediaUrl} alt={props.productName} className="max-h-40 max-w-full object-contain" />
+            <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+              {props.width ? `${props.width}×${props.height ?? "?"}` : "photo"}
+            </span>
+            {props.isEnhanced ? (
+              <span className="absolute right-1.5 top-1.5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-medium text-white">✨</span>
+            ) : null}
+          </>
+        )}
+
+        {phase === "loading" ? <EnhanceProgress /> : null}
+        {phase === "saving" ? (
+          <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white/80 text-xs font-medium text-indigo-700">
+            <Spinner /> Saving…
           </div>
         ) : null}
       </div>
@@ -116,11 +125,11 @@ export function PhotoTile(props: PhotoTileProps) {
         <a href={props.sourceUrl} target="_blank" rel="noreferrer" className="truncate text-[11px] text-olive-600 underline underline-offset-2 hover:text-olive-900">
           {safeHost(props.sourceUrl)} ↗
         </a>
-        {props.note && phase !== "preview" ? <p className="line-clamp-2 text-[11px] text-amber-700" title={props.note}>{props.note}</p> : null}
+        {props.note && !isPreview ? <p className="line-clamp-2 text-[11px] text-amber-700" title={props.note}>{props.note}</p> : null}
         {phase === "error" ? <p className="text-[11px] text-red-700">{error} <button onClick={runEnhance} className="font-medium underline">Retry</button></p> : null}
 
         <div className="mt-auto flex flex-col gap-1.5 pt-1">
-          {phase === "preview" ? (
+          {isPreview ? (
             <div className="flex flex-col gap-1">
               <p className="text-center text-[10px] text-indigo-700">Enhanced preview — accept to replace, decline to keep the original.</p>
               <div className="flex gap-1.5">
@@ -134,12 +143,12 @@ export function PhotoTile(props: PhotoTileProps) {
                 <form action="/admin/photo-review/apply" method="post" className="flex-1">
                   <input type="hidden" name="id" value={props.id} />
                   <input type="hidden" name="action" value="approve" />
-                  <button disabled={busy} className="w-full rounded-md bg-emerald-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50">Approve</button>
+                  <button disabled={phase === "loading"} className="w-full rounded-md bg-emerald-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50">Approve</button>
                 </form>
                 <form action="/admin/photo-review/apply" method="post" className="flex-1">
                   <input type="hidden" name="id" value={props.id} />
                   <input type="hidden" name="action" value="reject" />
-                  <button disabled={busy} className="w-full rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-700 hover:bg-olive-50 disabled:opacity-50">Decline</button>
+                  <button disabled={phase === "loading"} className="w-full rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-700 hover:bg-olive-50 disabled:opacity-50">Decline</button>
                 </form>
               </div>
               {phase === "idle" ? (
@@ -151,6 +160,38 @@ export function PhotoTile(props: PhotoTileProps) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+// Glowing 0→100 progress bar shown while the enhancer runs. The OpenAI edit
+// takes ~20s and gives no progress events, so we ease toward 95% over 20s; the
+// bar is replaced by the finished image the moment the result arrives.
+function EnhanceProgress() {
+  const [pct, setPct] = useState(2);
+  useEffect(() => {
+    const start = Date.now();
+    const DURATION = 20000;
+    const t = window.setInterval(() => {
+      const elapsed = Date.now() - start;
+      // ease-out: fast at first, crawl toward 95
+      const p = 95 * (1 - Math.pow(1 - Math.min(elapsed / DURATION, 1), 2));
+      setPct(Math.max(2, p));
+    }, 120);
+    return () => window.clearInterval(t);
+  }, []);
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-white/90 px-5">
+      <div className="text-xs font-semibold tracking-wide text-indigo-700">
+        Enhancing… <span className="tabular-nums">{Math.round(pct)}%</span>
+      </div>
+      <div className="h-2.5 w-full max-w-[88%] overflow-hidden rounded-full bg-indigo-100/80">
+        <div
+          className="h-full animate-pulse rounded-full bg-gradient-to-r from-indigo-400 via-indigo-600 to-fuchsia-500 transition-[width] duration-150 ease-out"
+          style={{ width: `${pct}%`, boxShadow: "0 0 12px 2px rgba(99,102,241,0.85), 0 0 4px 1px rgba(217,70,239,0.7)" }}
+        />
+      </div>
+      <div className="text-[10px] text-olive-500">Cleaning up the photo — this takes about 20 seconds</div>
     </div>
   );
 }
