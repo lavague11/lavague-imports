@@ -35,6 +35,7 @@ type Phase = "idle" | "loading" | "preview" | "saving" | "error";
 export function PhotoTile(props: PhotoTileProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [enhanced, setEnhanced] = useState<string | null>(null);
+  const [cost, setCost] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Which stored version is selected for viewing / enhancing.
   const [view, setView] = useState<"current" | "original">("current");
@@ -60,6 +61,7 @@ export function PhotoTile(props: PhotoTileProps) {
       if (data?.configured === false) throw new Error("OpenAI key is not configured in the vault.");
       if (!data?.image) throw new Error(data?.error === "too-large" ? "Image too large to enhance (max 20 MB)." : "Enhancement failed — try again.");
       setEnhanced(data.image as string);
+      setCost(typeof data.costUsd === "number" ? data.costUsd : null);
       setPhase("preview");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Enhancement failed.");
@@ -181,7 +183,10 @@ export function PhotoTile(props: PhotoTileProps) {
         <div className="mt-auto flex flex-col gap-1.5 pt-1">
           {isPreview ? (
             <div className="flex flex-col gap-1">
-              <p className="text-center text-[10px] text-indigo-700">Enhanced preview — accept to replace, decline to keep the original.</p>
+              <p className="text-center text-[10px] text-indigo-700">
+                Enhanced preview — accept to replace, decline to keep the original.
+                {cost != null ? <span className="ml-1 text-olive-500">Cost ~${cost.toFixed(4)}</span> : null}
+              </p>
               <div className="flex gap-1.5">
                 <button onClick={keep} className="flex-1 rounded-md bg-indigo-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-indigo-800">Accept</button>
                 <button onClick={() => { setPhase("idle"); setEnhanced(null); }} className="flex-1 rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-600 hover:bg-olive-50">Decline</button>
