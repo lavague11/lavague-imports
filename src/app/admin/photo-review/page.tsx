@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
+import { EnhanceAllButton } from "@/components/admin/enhance-all";
 import { PhotoTile } from "@/components/admin/photo-tile";
 import { getCurrentUser } from "@/lib/auth";
 import { getPrisma } from "@/lib/db";
@@ -76,14 +77,21 @@ export default async function PhotoReviewPage({
             Sourced photos awaiting approval, grouped by product. Nothing goes live until you approve it. Use ✨ Enhance to clean up a low-res shot before approving.
           </p>
         </div>
-        {counts.high > 0 ? (
-          <form action="/admin/photo-review/apply" method="post">
-            <input type="hidden" name="action" value="approveAllHigh" />
-            <button className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">
-              Approve all {counts.high} high-confidence
-            </button>
-          </form>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <EnhanceAllButton
+            jobs={pending
+              .filter((p) => !p.note?.startsWith("AI-enhanced"))
+              .map((p) => ({ id: p.id, mediaUrl: p.mediaUrl, name: p.product.name }))}
+          />
+          {counts.high > 0 ? (
+            <form action="/admin/photo-review/apply" method="post">
+              <input type="hidden" name="action" value="approveAllHigh" />
+              <button className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">
+                Approve all {counts.high} high-confidence
+              </button>
+            </form>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap gap-2 text-sm">
