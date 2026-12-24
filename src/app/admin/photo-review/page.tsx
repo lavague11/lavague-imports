@@ -123,6 +123,7 @@ export default async function PhotoReviewPage({
                     id={p.id}
                     productName={p.product.name}
                     mediaUrl={p.mediaUrl}
+                    originalMediaUrl={p.originalMediaUrl}
                     sourceUrl={p.sourceUrl}
                     confidence={p.confidence}
                     width={p.width}

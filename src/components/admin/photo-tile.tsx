@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 
-// A single pending review photo = ONE listing with Approve / Decline. The
-// Enhance action runs the Add Product gpt-image enhancer on this photo, shows a
-// side-by-side BEFORE / AFTER preview, and on Accept REPLACES this listing's
-// image. While enhancing we show a glowing 0→100 progress bar (the OpenAI edit
-// takes ~20s). Undo reverts; errors are shown. Nothing goes live here.
+// A single pending review photo. Enhance runs the gpt-image enhancer and shows a
+// side-by-side BEFORE / AFTER preview with a glowing 0→100 bar (~20s). When a
+// photo has been enhanced, its ORIGINAL is kept and shown as a selectable
+// version: you can view it, re-enhance FROM it, or revert to it. Accept replaces
+// the listing's image. Nothing goes live here.
 
 type Conf = "high" | "medium" | "low" | string;
 
@@ -20,6 +20,7 @@ export interface PhotoTileProps {
   id: string;
   productName: string;
   mediaUrl: string;
+  originalMediaUrl: string | null;
   sourceUrl: string;
   confidence: Conf;
   width: number | null;
@@ -35,12 +36,19 @@ export function PhotoTile(props: PhotoTileProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [enhanced, setEnhanced] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Which stored version is selected for viewing / enhancing.
+  const [view, setView] = useState<"current" | "original">("current");
+  const [enhanceSource, setEnhanceSource] = useState<string>(props.mediaUrl);
 
-  async function runEnhance() {
+  const hasVersions = Boolean(props.originalMediaUrl);
+  const selectedUrl = view === "original" && props.originalMediaUrl ? props.originalMediaUrl : props.mediaUrl;
+
+  async function runEnhance(sourceUrl: string) {
     setPhase("loading");
     setError(null);
+    setEnhanceSource(sourceUrl);
     try {
-      const imgRes = await fetch(props.mediaUrl);
+      const imgRes = await fetch(sourceUrl);
       if (!imgRes.ok) throw new Error(`Could not load the source image (${imgRes.status}).`);
       const blob = await imgRes.blob();
       const fd = new FormData();
@@ -78,6 +86,24 @@ export function PhotoTile(props: PhotoTileProps) {
     }
   }
 
+  async function revert() {
+    setPhase("saving");
+    setError(null);
+    try {
+      const res = await fetch("/admin/photo-review/restore-original", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pendingId: props.id }),
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: "bad-response" }));
+      if (!data?.ok) throw new Error(data?.error || "Could not revert.");
+      window.location.assign("/admin/photo-review?done=1");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Revert failed.");
+      setPhase("error");
+    }
+  }
+
   const isPreview = phase === "preview" && !!enhanced;
 
   return (
@@ -87,7 +113,7 @@ export function PhotoTile(props: PhotoTileProps) {
           <div className="flex h-full w-full items-stretch gap-1.5">
             <figure className="relative flex flex-1 items-center justify-center rounded border border-olive-100 bg-white p-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={props.mediaUrl} alt="before" className="max-h-full max-w-full object-contain opacity-90" />
+              <img src={enhanceSource} alt="before" className="max-h-full max-w-full object-contain opacity-90" />
               <figcaption className="absolute bottom-0 left-0 right-0 bg-black/55 text-center text-[9px] font-medium text-white">before</figcaption>
             </figure>
             <figure className="relative flex flex-1 items-center justify-center rounded border-2 border-indigo-300 bg-white p-1">
@@ -99,11 +125,11 @@ export function PhotoTile(props: PhotoTileProps) {
         ) : (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={props.mediaUrl} alt={props.productName} className="max-h-40 max-w-full object-contain" />
+            <img src={selectedUrl} alt={props.productName} className="max-h-40 max-w-full object-contain" />
             <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
-              {props.width ? `${props.width}×${props.height ?? "?"}` : "photo"}
+              {view === "original" ? "original" : props.width ? `${props.width}×${props.height ?? "?"}` : "photo"}
             </span>
-            {props.isEnhanced ? (
+            {props.isEnhanced && view === "current" ? (
               <span className="absolute right-1.5 top-1.5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-medium text-white">✨</span>
             ) : null}
           </>
@@ -117,6 +143,30 @@ export function PhotoTile(props: PhotoTileProps) {
         ) : null}
       </div>
 
+      {/* Version strip: only when an original is kept alongside the enhanced copy. */}
+      {hasVersions && !isPreview && phase !== "loading" ? (
+        <div className="flex items-center gap-1.5 border-b border-olive-50 bg-white px-2 py-1.5">
+          <span className="mr-0.5 text-[10px] font-medium uppercase tracking-wide text-olive-400">Versions</span>
+          <button
+            onClick={() => setView("original")}
+            className={`relative h-10 w-10 shrink-0 overflow-hidden rounded border ${view === "original" ? "border-indigo-500 ring-2 ring-indigo-200" : "border-olive-200"}`}
+            title="Original"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={props.originalMediaUrl!} alt="original" className="h-full w-full object-contain" />
+          </button>
+          <button
+            onClick={() => setView("current")}
+            className={`relative h-10 w-10 shrink-0 overflow-hidden rounded border ${view === "current" ? "border-indigo-500 ring-2 ring-indigo-200" : "border-olive-200"}`}
+            title="Enhanced"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={props.mediaUrl} alt="enhanced" className="h-full w-full object-contain" />
+            <span className="absolute bottom-0 right-0 bg-indigo-600 px-0.5 text-[8px] text-white">✨</span>
+          </button>
+        </div>
+      ) : null}
+
       <div className="flex flex-1 flex-col gap-2 p-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-xs text-olive-500">SKU {props.sku ?? "—"}</span>
@@ -126,7 +176,7 @@ export function PhotoTile(props: PhotoTileProps) {
           {safeHost(props.sourceUrl)} ↗
         </a>
         {props.note && !isPreview ? <p className="line-clamp-2 text-[11px] text-amber-700" title={props.note}>{props.note}</p> : null}
-        {phase === "error" ? <p className="text-[11px] text-red-700">{error} <button onClick={runEnhance} className="font-medium underline">Retry</button></p> : null}
+        {phase === "error" ? <p className="text-[11px] text-red-700">{error} <button onClick={() => runEnhance(selectedUrl)} className="font-medium underline">Retry</button></p> : null}
 
         <div className="mt-auto flex flex-col gap-1.5 pt-1">
           {isPreview ? (
@@ -143,17 +193,22 @@ export function PhotoTile(props: PhotoTileProps) {
                 <form action="/admin/photo-review/apply" method="post" className="flex-1">
                   <input type="hidden" name="id" value={props.id} />
                   <input type="hidden" name="action" value="approve" />
-                  <button disabled={phase === "loading"} className="w-full rounded-md bg-emerald-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50">Approve</button>
+                  <button disabled={phase === "loading" || phase === "saving"} className="w-full rounded-md bg-emerald-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50">Approve</button>
                 </form>
                 <form action="/admin/photo-review/apply" method="post" className="flex-1">
                   <input type="hidden" name="id" value={props.id} />
                   <input type="hidden" name="action" value="reject" />
-                  <button disabled={phase === "loading"} className="w-full rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-700 hover:bg-olive-50 disabled:opacity-50">Decline</button>
+                  <button disabled={phase === "loading" || phase === "saving"} className="w-full rounded-md border border-olive-300 px-2 py-1.5 text-xs font-medium text-olive-700 hover:bg-olive-50 disabled:opacity-50">Decline</button>
                 </form>
               </div>
-              {phase === "idle" ? (
-                <button onClick={runEnhance} className="w-full rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
-                  ✨ Enhance (AI clean-up)
+              {phase === "idle" || phase === "error" ? (
+                <button onClick={() => runEnhance(selectedUrl)} className="w-full rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
+                  ✨ {view === "original" ? "Re-enhance from original" : hasVersions ? "Enhance again" : "Enhance (AI clean-up)"}
+                </button>
+              ) : null}
+              {hasVersions && (phase === "idle" || phase === "error") ? (
+                <button onClick={revert} className="w-full rounded-md border border-olive-200 px-2 py-1 text-[11px] font-medium text-olive-500 hover:bg-olive-50">
+                  ↩ Revert to original
                 </button>
               ) : null}
             </>
@@ -174,7 +229,6 @@ function EnhanceProgress() {
     const DURATION = 20000;
     const t = window.setInterval(() => {
       const elapsed = Date.now() - start;
-      // ease-out: fast at first, crawl toward 95
       const p = 95 * (1 - Math.pow(1 - Math.min(elapsed / DURATION, 1), 2));
       setPct(Math.max(2, p));
     }, 120);
