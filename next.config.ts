@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
     cpus: 2,
   },
   // Server-only dependencies; keep them out of the bundle.
-  serverExternalPackages: ["nodemailer", "pdf-lib", "qrcode", "jimp"],
+  serverExternalPackages: ["nodemailer", "pdf-lib", "@pdf-lib/fontkit", "qrcode", "jimp"],
   // Present so dev (Turbopack) doesn't error on the webpack config below.
   turbopack: {},
   // Avoid webpack's wasm xxhash path, which crashes on large modules under this

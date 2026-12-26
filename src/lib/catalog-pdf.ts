@@ -1,5 +1,18 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
+import { rgb, PDFDocument, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import QRCode from "qrcode";
+
+import {
+  CREAM,
+  GOLD,
+  INK,
+  LINE,
+  MUTED,
+  OLIVE,
+  WHITE,
+  drawTracked,
+  loadBrandFonts,
+  trackedWidth,
+} from "@/lib/pdf-brand";
 
 // US Letter, points.
 const PAGE_W = 612;
@@ -7,11 +20,8 @@ const PAGE_H = 792;
 const MARGIN = 50;
 const COLS = 3;
 
-const OLIVE = rgb(0.2, 0.23, 0.12);
+// Catalog-specific mid-olive used for secondary headings/labels.
 const OLIVE_MID = rgb(0.42, 0.44, 0.31);
-const GRAY = rgb(0.5, 0.5, 0.46);
-const LINE = rgb(0.85, 0.86, 0.8);
-const CREAM = rgb(0.96, 0.96, 0.93);
 
 export interface PdfProduct {
   name: string;
@@ -49,18 +59,27 @@ export interface CatalogPdfInput {
   flags: Record<string, { bytes: Uint8Array; type: "png" | "jpg" }>;
 }
 
-/** Transliterate to WinAnsi-safe ASCII — the standard PDF fonts can't encode
- *  Turkish/Arabic/extended letters (ı, ş, ğ, İ, …) that appear in brand names. */
+/** Transliterate to WinAnsi-safe ASCII — keeps brand names with Turkish/Arabic/
+ *  extended letters legible and avoids any missing-glyph surprises. */
 function ascii(s: string | null | undefined): string {
   return (s ?? "")
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "") // strip combining diacritics (é→e, ç→c, ş→s)
+    .replace(/[\u0300-\u036f]/g, "") // strip combining diacritics (é→e, ç→c, ş→s)
     .replace(/ı/g, "i").replace(/İ/g, "I")
     .replace(/ł/g, "l").replace(/Ł/g, "L").replace(/ø/g, "o").replace(/Ø/g, "O")
     .replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/ß/g, "ss")
-    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
-    .replace(/[–—]/g, "-").replace(/…/g, "...")
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-").replace(/\u2026/g, "...")
     .replace(/[^\x20-\x7e]/g, ""); // drop anything still non-ASCII
+}
+
+/** Hard-truncate a single string to a pixel width, ellipsising if it overflows
+ *  (works for unbreakable tokens like long hyphenated SKUs). */
+function clip(s: string, font: PDFFont, size: number, maxW: number): string {
+  if (!s || font.widthOfTextAtSize(s, size) <= maxW) return s;
+  let t = s;
+  while (t && font.widthOfTextAtSize(t + "…", size) > maxW) t = t.slice(0, -1);
+  return t + "…";
 }
 
 /** Greedy word-wrap into at most `maxLines` lines, ellipsising overflow. */
@@ -93,14 +112,26 @@ interface Ctx {
   serif: PDFFont;
   serifBold: PDFFont;
   sans: PDFFont;
+  sansMed: PDFFont;
   sansBold: PDFFont;
+  mono: PDFFont;
   flags: Map<string, import("pdf-lib").PDFImage>;
+  domain: string;
+  contact: string;
+}
+
+/** Paints the warm cream paper behind a freshly added page. */
+function bg(page: PDFPage) {
+  page.drawRectangle({ x: 0, y: 0, width: PAGE_W, height: PAGE_H, color: CREAM });
 }
 
 function footer(page: PDFPage, ctx: Ctx, pageNo: number) {
-  const label = `La Vague Imports  ·  International tastes, delivered  ·  ${pageNo}`;
-  const w = ctx.sans.widthOfTextAtSize(label, 8);
-  page.drawText(label, { x: (PAGE_W - w) / 2, y: 30, size: 8, font: ctx.sans, color: GRAY });
+  page.drawLine({ start: { x: MARGIN, y: 44 }, end: { x: PAGE_W - MARGIN, y: 44 }, thickness: 0.6, color: LINE });
+  page.drawText("Bringing international tastes to the States", { x: MARGIN, y: 32, size: 7.5, font: ctx.sans, color: MUTED });
+  const mid = ctx.contact;
+  page.drawText(mid, { x: (PAGE_W - ctx.sans.widthOfTextAtSize(mid, 7.5)) / 2, y: 32, size: 7.5, font: ctx.sans, color: MUTED });
+  const pg = `PAGE ${pageNo}`;
+  page.drawText(pg, { x: PAGE_W - MARGIN - ctx.sansBold.widthOfTextAtSize(pg, 7.5), y: 32, size: 7.5, font: ctx.sansBold, color: MUTED });
 }
 
 function centered(page: PDFPage, text: string, y: number, font: PDFFont, size: number, color: RGB) {
@@ -110,15 +141,21 @@ function centered(page: PDFPage, text: string, y: number, font: PDFFont, size: n
 
 async function drawCover(ctx: Ctx, input: CatalogPdfInput) {
   const page = ctx.doc.addPage([PAGE_W, PAGE_H]);
-  page.drawRectangle({ x: 0, y: 0, width: PAGE_W, height: PAGE_H, color: CREAM });
-  page.drawRectangle({ x: 0, y: PAGE_H - 170, width: PAGE_W, height: 170, color: OLIVE });
+  bg(page);
+  page.drawRectangle({ x: 0, y: PAGE_H - 182, width: PAGE_W, height: 182, color: OLIVE });
+  // gold hairline along the base of the olive band
+  page.drawLine({ start: { x: 0, y: PAGE_H - 182 }, end: { x: PAGE_W, y: PAGE_H - 182 }, thickness: 2, color: GOLD });
 
-  centered(page, "LA VAGUE IMPORTS", PAGE_H - 95, ctx.serifBold, 30, rgb(1, 1, 1));
-  centered(page, "INTERNATIONAL TASTES, DELIVERED TO THE STATES", PAGE_H - 120, ctx.sans, 9.5, rgb(0.85, 0.87, 0.78));
+  centered(page, "La Vague Imports", PAGE_H - 108, ctx.serifBold, 32, WHITE);
+  const tag = "INTERNATIONAL TASTES, DELIVERED TO THE STATES";
+  const tagW = trackedWidth(tag, ctx.sans, 8.5, 1.5);
+  drawTracked(page, tag, (PAGE_W - tagW) / 2, PAGE_H - 132, { font: ctx.sans, size: 8.5, color: rgb(0.85, 0.87, 0.78), tracking: 1.5 });
 
-  centered(page, "Product Catalog", 470, ctx.serif, 40, OLIVE);
-  centered(page, input.scopeLabel, 435, ctx.sans, 12, OLIVE_MID);
-  centered(page, input.dateLabel, 415, ctx.sans, 10, GRAY);
+  centered(page, "Product Catalog", 470, ctx.serif, 40, INK);
+  // short gold rule under the title
+  page.drawLine({ start: { x: (PAGE_W - 70) / 2, y: 456 }, end: { x: (PAGE_W + 70) / 2, y: 456 }, thickness: 1.6, color: GOLD });
+  centered(page, input.scopeLabel, 432, ctx.sans, 12, OLIVE_MID);
+  centered(page, input.dateLabel, 412, ctx.sans, 10, MUTED);
 
   // QR
   try {
@@ -127,28 +164,30 @@ async function drawCover(ctx: Ctx, input: CatalogPdfInput) {
     const size = 150;
     page.drawImage(qr, { x: (PAGE_W - size) / 2, y: 175, width: size, height: size });
     centered(page, "Scan to browse & order online", 155, ctx.sans, 10, OLIVE_MID);
-    centered(page, input.shopUrl.replace(/^https?:\/\//, ""), 140, ctx.sans, 8.5, GRAY);
+    centered(page, input.shopUrl.replace(/^https?:\/\//, ""), 140, ctx.sans, 8.5, MUTED);
   } catch {
     /* QR optional */
   }
 
-  centered(page, `Order by phone ${input.phone}  ·  ${input.email}`, 80, ctx.sans, 9, GRAY);
+  centered(page, `Order by phone ${input.phone}  ·  ${input.email}`, 80, ctx.sans, 9, MUTED);
 }
 
 function drawTOC(ctx: Ctx, entries: { name: string; page: number }[], tocPages: number) {
   const perPage = 34;
   for (let p = 0; p < tocPages; p++) {
     const page = ctx.doc.addPage([PAGE_W, PAGE_H]);
+    bg(page);
     if (p === 0) {
-      page.drawText("Contents", { x: MARGIN, y: PAGE_H - 80, size: 26, font: ctx.serif, color: OLIVE });
-      page.drawLine({ start: { x: MARGIN, y: PAGE_H - 92 }, end: { x: PAGE_W - MARGIN, y: PAGE_H - 92 }, thickness: 1, color: LINE });
+      page.drawText("Contents", { x: MARGIN, y: PAGE_H - 80, size: 26, font: ctx.serif, color: INK });
+      page.drawLine({ start: { x: MARGIN, y: PAGE_H - 90 }, end: { x: MARGIN + 60, y: PAGE_H - 90 }, thickness: 1.6, color: GOLD });
+      page.drawLine({ start: { x: MARGIN + 68, y: PAGE_H - 90 }, end: { x: PAGE_W - MARGIN, y: PAGE_H - 90 }, thickness: 0.75, color: LINE });
     }
     let y = PAGE_H - (p === 0 ? 120 : 70);
     for (const e of entries.slice(p * perPage, (p + 1) * perPage)) {
       page.drawText(e.name, { x: MARGIN, y, size: 11, font: ctx.sansBold, color: OLIVE });
       const pageStr = String(e.page);
       const pw = ctx.sans.widthOfTextAtSize(pageStr, 11);
-      page.drawText(pageStr, { x: PAGE_W - MARGIN - pw, y, size: 11, font: ctx.sans, color: OLIVE_MID });
+      page.drawText(pageStr, { x: PAGE_W - MARGIN - pw, y, size: 11, font: ctx.sans, color: GOLD });
       // dotted leader
       const nameW = ctx.sansBold.widthOfTextAtSize(e.name, 11);
       page.drawText(".".repeat(120), {
@@ -174,7 +213,7 @@ function centered2(page: PDFPage, font: PDFFont, text: string, x: number, y: num
 async function drawCard(ctx: Ctx, page: PDFPage, prod: PdfProduct, x: number, cellTop: number, cellW: number, rowH: number) {
   const pad = 8;
   const cellBottom = cellTop - rowH;
-  page.drawRectangle({ x, y: cellBottom, width: cellW, height: rowH, color: rgb(1, 1, 1), borderColor: LINE, borderWidth: 0.6 });
+  page.drawRectangle({ x, y: cellBottom, width: cellW, height: rowH, color: WHITE, borderColor: LINE, borderWidth: 0.6 });
 
   const imgTop = cellTop - pad;
   const imgBottom = cellBottom + 56;
@@ -204,7 +243,7 @@ async function drawCard(ctx: Ctx, page: PDFPage, prod: PdfProduct, x: number, ce
     page.drawText(ln, { x: x + pad, y: ty, size: 8.5, font: ctx.sansBold, color: OLIVE });
     ty -= 10;
   }
-  if (prod.sku) page.drawText(`SKU ${prod.sku}`, { x: x + pad, y: cellBottom + 9, size: 7, font: ctx.sans, color: OLIVE_MID });
+  if (prod.sku) page.drawText(clip(`SKU ${prod.sku}`, ctx.mono, 6.5, imgW), { x: x + pad, y: cellBottom + 9, size: 6.5, font: ctx.mono, color: OLIVE_MID });
 
   const metaY = cellBottom + 21;
   let mx = x + pad;
@@ -221,15 +260,15 @@ async function drawCard(ctx: Ctx, page: PDFPage, prod: PdfProduct, x: number, ce
   let metaRight = x + cellW - pad;
   if (prod.casePack) {
     const cpW = ctx.sansBold.widthOfTextAtSize(prod.casePack, 7);
-    page.drawText(prod.casePack, { x: metaRight - cpW, y: metaY + 1, size: 7, font: ctx.sansBold, color: OLIVE });
+    page.drawText(prod.casePack, { x: metaRight - cpW, y: metaY + 1, size: 7, font: ctx.sansBold, color: GOLD });
     metaRight -= cpW + 6;
   }
-  if (prod.meta) page.drawText(wrap(prod.meta, ctx.sans, 7, Math.max(10, metaRight - mx), 1)[0] ?? "", { x: mx, y: metaY + 1, size: 7, font: ctx.sans, color: GRAY });
+  if (prod.meta) page.drawText(wrap(prod.meta, ctx.sans, 7, Math.max(10, metaRight - mx), 1)[0] ?? "", { x: mx, y: metaY + 1, size: 7, font: ctx.sans, color: MUTED });
 }
 
 /** Section (country/category) header, drawn atop every page of that section. */
 function drawSectionHeader(ctx: Ctx, page: PDFPage, section: PdfSection) {
-  page.drawText("LA VAGUE IMPORTS  ·  INTERNATIONAL TASTES", { x: MARGIN, y: PAGE_H - 48, size: 7.5, font: ctx.sansBold, color: OLIVE_MID });
+  drawTracked(page, "LA VAGUE IMPORTS  ·  INTERNATIONAL TASTES", MARGIN, PAGE_H - 48, { font: ctx.sansBold, size: 7, color: GOLD, tracking: 0.8 });
   let hx = MARGIN;
   const headerFlag = ctx.flags.get(section.name);
   if (headerFlag) {
@@ -239,8 +278,8 @@ function drawSectionHeader(ctx: Ctx, page: PDFPage, section: PdfSection) {
     page.drawRectangle({ x: MARGIN, y: PAGE_H - 76, width: fw, height: fh, borderColor: LINE, borderWidth: 0.5 });
     hx = MARGIN + fw + 11;
   }
-  page.drawText(section.name, { x: hx, y: PAGE_H - 73, size: 23, font: ctx.serif, color: OLIVE });
-  page.drawRectangle({ x: MARGIN, y: PAGE_H - 88, width: 46, height: 2.5, color: OLIVE });
+  page.drawText(section.name, { x: hx, y: PAGE_H - 73, size: 23, font: ctx.serif, color: INK });
+  page.drawRectangle({ x: MARGIN, y: PAGE_H - 88, width: 46, height: 2.5, color: GOLD });
   page.drawLine({ start: { x: MARGIN + 54, y: PAGE_H - 87 }, end: { x: PAGE_W - MARGIN, y: PAGE_H - 87 }, thickness: 0.75, color: LINE });
 }
 
@@ -248,19 +287,29 @@ function drawSectionHeader(ctx: Ctx, page: PDFPage, section: PdfSection) {
 function drawListItem(ctx: Ctx, page: PDFPage, prod: PdfProduct, x: number, yTop: number, colW: number) {
   const y = yTop - 9;
   const nm = prod.name.replace(/^marrakesh\s+/i, "");
-  const right = [prod.size, prod.sku].filter(Boolean).join("  ·  ");
-  const rW = right ? ctx.sans.widthOfTextAtSize(right, 6.5) : 0;
-  if (right) page.drawText(right, { x: x + colW - rW, y, size: 6.5, font: ctx.sans, color: GRAY });
-  const nmMax = colW - (rW ? rW + 8 : 0);
-  page.drawText(wrap(nm, ctx.sansBold, 7.5, nmMax, 1)[0] ?? nm, { x, y, size: 7.5, font: ctx.sansBold, color: OLIVE });
+  const sku = prod.sku ? prod.sku : "";
+  const sizePart = prod.size || "";
+  // size in muted sans, SKU in mono, right-aligned together
+  let rightX = x + colW;
+  if (sku) {
+    const sW = ctx.mono.widthOfTextAtSize(sku, 6.5);
+    page.drawText(sku, { x: rightX - sW, y, size: 6.5, font: ctx.mono, color: MUTED });
+    rightX -= sW + 8;
+  }
+  if (sizePart) {
+    const zW = ctx.sans.widthOfTextAtSize(sizePart, 6.5);
+    page.drawText(sizePart, { x: rightX - zW, y, size: 6.5, font: ctx.sans, color: MUTED });
+    rightX -= zW + 8;
+  }
+  const nmMax = rightX - x - 4;
+  page.drawText(wrap(nm, ctx.sansBold, 7.5, Math.max(20, nmMax), 1)[0] ?? nm, { x, y, size: 7.5, font: ctx.sansBold, color: OLIVE });
   page.drawLine({ start: { x, y: yTop - 13 }, end: { x: x + colW, y: yTop - 13 }, thickness: 0.3, color: LINE });
 }
 
 /** A category sub-divider inside a section: label + rule. */
 function drawSubdivider(ctx: Ctx, page: PDFPage, label: string, yTop: number) {
   const up = label.toUpperCase();
-  page.drawText(up, { x: MARGIN, y: yTop - 12, size: 9, font: ctx.sansBold, color: OLIVE_MID });
-  const lw = ctx.sansBold.widthOfTextAtSize(up, 9);
+  const lw = drawTracked(page, up, MARGIN, yTop - 12, { font: ctx.sansBold, size: 9, color: GOLD, tracking: 0.8 });
   page.drawLine({ start: { x: MARGIN + lw + 10, y: yTop - 9 }, end: { x: PAGE_W - MARGIN, y: yTop - 9 }, thickness: 0.6, color: LINE });
 }
 
@@ -288,6 +337,7 @@ async function renderSections(ctx: Ctx, sections: PdfSection[], opts: { draw: bo
     const newPage = () => {
       if (opts.draw) {
         page = ctx.doc.addPage([PAGE_W, PAGE_H]);
+        bg(page);
         drawSectionHeader(ctx, page, section);
         footer(page, ctx, absPage);
       }
@@ -341,27 +391,29 @@ function drawOrderPages(ctx: Ctx, sections: PdfSection[], input: CatalogPdfInput
   let pageNo = startPage;
   for (let p = 0; p < pages; p++) {
     const page = ctx.doc.addPage([PAGE_W, PAGE_H]);
+    bg(page);
     if (p === 0) {
-      page.drawText("Order Form", { x: MARGIN, y: PAGE_H - 70, size: 26, font: ctx.serif, color: OLIVE });
+      page.drawText("Order Form", { x: MARGIN, y: PAGE_H - 70, size: 26, font: ctx.serif, color: INK });
+      page.drawLine({ start: { x: MARGIN, y: PAGE_H - 80 }, end: { x: MARGIN + 60, y: PAGE_H - 80 }, thickness: 1.6, color: GOLD });
       page.drawText(
         `Mark the quantities you want and send this page to ${input.email} or call ${input.phone}. We reply with a quote, case packs, and freight.`,
-        { x: MARGIN, y: PAGE_H - 92, size: 9, font: ctx.sans, color: GRAY, maxWidth: PAGE_W - MARGIN * 2, lineHeight: 12 },
+        { x: MARGIN, y: PAGE_H - 98, size: 9, font: ctx.sans, color: MUTED, maxWidth: PAGE_W - MARGIN * 2, lineHeight: 12 },
       );
     }
     // header row
     const hy = top + 6;
-    page.drawRectangle({ x: MARGIN, y: hy - 4, width: PAGE_W - MARGIN * 2, height: 18, color: CREAM });
-    page.drawText("SKU", { x: colX.sku + 2, y: hy, size: 8.5, font: ctx.sansBold, color: OLIVE });
-    page.drawText("Product", { x: colX.name, y: hy, size: 8.5, font: ctx.sansBold, color: OLIVE });
-    page.drawText("Size", { x: colX.size, y: hy, size: 8.5, font: ctx.sansBold, color: OLIVE });
-    page.drawText("Qty", { x: colX.qty + 20, y: hy, size: 8.5, font: ctx.sansBold, color: OLIVE });
+    page.drawRectangle({ x: MARGIN, y: hy - 4, width: PAGE_W - MARGIN * 2, height: 18, color: OLIVE });
+    page.drawText("SKU", { x: colX.sku + 4, y: hy, size: 8, font: ctx.sansBold, color: WHITE });
+    page.drawText("Product", { x: colX.name, y: hy, size: 8, font: ctx.sansBold, color: WHITE });
+    page.drawText("Size", { x: colX.size, y: hy, size: 8, font: ctx.sansBold, color: WHITE });
+    page.drawText("Qty", { x: colX.qty + 20, y: hy, size: 8, font: ctx.sansBold, color: WHITE });
 
     let y = top - rowH + 6;
     for (const prod of all.slice(p * perPage, (p + 1) * perPage)) {
-      page.drawText(prod.sku || "—", { x: colX.sku + 2, y, size: 8, font: ctx.sans, color: OLIVE_MID });
+      page.drawText(clip(prod.sku || "—", ctx.mono, 7.5, colX.name - colX.sku - 10), { x: colX.sku + 4, y, size: 7.5, font: ctx.mono, color: OLIVE_MID });
       page.drawText(wrap(prod.name, ctx.sans, 8.5, colX.size - colX.name - 8, 1)[0] ?? "", { x: colX.name, y, size: 8.5, font: ctx.sans, color: OLIVE });
       const sizeCol = [prod.size, prod.casePack].filter(Boolean).join("  ·  ");
-      page.drawText(wrap(sizeCol, ctx.sans, 8, colX.qty - colX.size - 8, 1)[0] ?? "", { x: colX.size, y, size: 8, font: ctx.sans, color: GRAY });
+      page.drawText(wrap(sizeCol, ctx.sans, 8, colX.qty - colX.size - 8, 1)[0] ?? "", { x: colX.size, y, size: 8, font: ctx.sans, color: MUTED });
       page.drawRectangle({ x: colX.qty, y: y - 4, width: 56, height: 16, borderColor: LINE, borderWidth: 0.75 });
       page.drawLine({ start: { x: MARGIN, y: y - 8 }, end: { x: PAGE_W - MARGIN, y: y - 8 }, thickness: 0.4, color: LINE });
       y -= rowH;
@@ -376,17 +428,22 @@ export async function buildCatalogPdf(input: CatalogPdfInput): Promise<Uint8Arra
   const doc = await PDFDocument.create();
   doc.setTitle("La Vague Imports — Product Catalog");
   doc.setAuthor("La Vague Imports");
+  const f = await loadBrandFonts(doc);
   const ctx: Ctx = {
     doc,
-    serif: await doc.embedFont(StandardFonts.TimesRoman),
-    serifBold: await doc.embedFont(StandardFonts.TimesRomanBold),
-    sans: await doc.embedFont(StandardFonts.Helvetica),
-    sansBold: await doc.embedFont(StandardFonts.HelveticaBold),
+    serif: f.serif,
+    serifBold: f.serifBold,
+    sans: f.sans,
+    sansMed: f.sansMed,
+    sansBold: f.sansBold,
+    mono: f.mono,
     flags: new Map(),
+    domain: input.shopUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, ""),
+    contact: `${input.shopUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}  ·  ${input.phone}`,
   };
-  for (const [country, f] of Object.entries(input.flags)) {
+  for (const [country, fl] of Object.entries(input.flags)) {
     try {
-      ctx.flags.set(country, f.type === "png" ? await doc.embedPng(f.bytes) : await doc.embedJpg(f.bytes));
+      ctx.flags.set(country, fl.type === "png" ? await doc.embedPng(fl.bytes) : await doc.embedJpg(fl.bytes));
     } catch {
       /* skip a bad flag */
     }
