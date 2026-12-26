@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 // A single pending review photo. Enhance runs the gpt-image enhancer and shows a
 // side-by-side BEFORE / AFTER preview with a glowing 0→100 bar (~20s). When a
@@ -14,6 +14,15 @@ const CONF_BADGE: Record<string, string> = {
   high: "bg-emerald-100 text-emerald-700",
   medium: "bg-amber-100 text-amber-800",
   low: "bg-red-100 text-red-700",
+};
+
+// Light grey checkerboard so a transparent PNG reads as transparent, not white.
+const CHECKER: CSSProperties = {
+  backgroundImage:
+    "linear-gradient(45deg,#e2e8f0 25%,transparent 25%),linear-gradient(-45deg,#e2e8f0 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e2e8f0 75%),linear-gradient(-45deg,transparent 75%,#e2e8f0 75%)",
+  backgroundSize: "12px 12px",
+  backgroundPosition: "0 0,0 6px,6px -6px,-6px 0",
+  backgroundColor: "#fff",
 };
 
 export interface PhotoTileProps {
@@ -31,6 +40,7 @@ export interface PhotoTileProps {
 }
 
 type Phase = "idle" | "loading" | "preview" | "saving" | "error";
+type OpMode = "clean" | "transparent";
 
 export function PhotoTile(props: PhotoTileProps) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -40,14 +50,17 @@ export function PhotoTile(props: PhotoTileProps) {
   // Which stored version is selected for viewing / enhancing.
   const [view, setView] = useState<"current" | "original">("current");
   const [enhanceSource, setEnhanceSource] = useState<string>(props.mediaUrl);
+  // Which operation produced the current preview (changes labels + how we show it).
+  const [opMode, setOpMode] = useState<OpMode>("clean");
 
   const hasVersions = Boolean(props.originalMediaUrl);
   const selectedUrl = view === "original" && props.originalMediaUrl ? props.originalMediaUrl : props.mediaUrl;
 
-  async function runEnhance(sourceUrl: string) {
+  async function runEnhance(sourceUrl: string, mode: OpMode = "clean") {
     setPhase("loading");
     setError(null);
     setEnhanceSource(sourceUrl);
+    setOpMode(mode);
     try {
       const imgRes = await fetch(sourceUrl);
       if (!imgRes.ok) throw new Error(`Could not load the source image (${imgRes.status}).`);
@@ -55,11 +68,14 @@ export function PhotoTile(props: PhotoTileProps) {
       const fd = new FormData();
       fd.append("image", new File([blob], "product.png", { type: blob.type || "image/png" }));
       fd.append("tier", "sunburst");
-      fd.append("feedback", "Upscale to at least 1024px, pure white background, sharp focus. FIRST straighten the product so it stands perfectly upright and vertical, centered, front face square to the camera, label horizontal — correct any tilt, lean or skew. Then smooth out any dents, bends, creases, scratches, glare or damage so it looks like a pristine retail sample. Keep the brand, Arabic and French text, colors, flavor and weight EXACTLY as they are — do not invent, translate or restyle any text or packaging.");
+      fd.append("mode", mode);
+      if (mode === "clean") {
+        fd.append("feedback", "Upscale to at least 1024px, pure white background, sharp focus. FIRST straighten the product so it stands perfectly upright and vertical, centered, front face square to the camera, label horizontal — correct any tilt, lean or skew. Then smooth out any dents, bends, creases, scratches, glare or damage so it looks like a pristine retail sample. Keep the brand, Arabic and French text, colors, flavor and weight EXACTLY as they are — do not invent, translate or restyle any text or packaging.");
+      }
       const res = await fetch("/admin/products/enhance", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({ error: "bad-response" }));
       if (data?.configured === false) throw new Error("OpenAI key is not configured in the vault.");
-      if (!data?.image) throw new Error(data?.error === "too-large" ? "Image too large to enhance (max 20 MB)." : "Enhancement failed — try again.");
+      if (!data?.image) throw new Error(data?.error === "too-large" ? "Image too large to enhance (max 20 MB)." : `${mode === "transparent" ? "Background removal" : "Enhancement"} failed — try again.`);
       setEnhanced(data.image as string);
       setCost(typeof data.costUsd === "number" ? data.costUsd : null);
       setPhase("preview");
@@ -118,10 +134,10 @@ export function PhotoTile(props: PhotoTileProps) {
               <img src={enhanceSource} alt="before" className="max-h-full max-w-full object-contain opacity-90" />
               <figcaption className="absolute bottom-0 left-0 right-0 bg-black/55 text-center text-[9px] font-medium text-white">before</figcaption>
             </figure>
-            <figure className="relative flex flex-1 items-center justify-center rounded border-2 border-indigo-300 bg-white p-1">
+            <figure className="relative flex flex-1 items-center justify-center rounded border-2 border-indigo-300 p-1" style={opMode === "transparent" ? CHECKER : { background: "#fff" }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={enhanced!} alt="after" className="max-h-full max-w-full object-contain" />
-              <figcaption className="absolute bottom-0 left-0 right-0 bg-indigo-700/80 text-center text-[9px] font-medium text-white">after ✨</figcaption>
+              <figcaption className="absolute bottom-0 left-0 right-0 bg-indigo-700/80 text-center text-[9px] font-medium text-white">{opMode === "transparent" ? "transparent ✂️" : "after ✨"}</figcaption>
             </figure>
           </div>
         ) : (
@@ -178,13 +194,15 @@ export function PhotoTile(props: PhotoTileProps) {
           {safeHost(props.sourceUrl)} ↗
         </a>
         {props.note && !isPreview ? <p className="line-clamp-2 text-[11px] text-amber-700" title={props.note}>{props.note}</p> : null}
-        {phase === "error" ? <p className="text-[11px] text-red-700">{error} <button onClick={() => runEnhance(selectedUrl)} className="font-medium underline">Retry</button></p> : null}
+        {phase === "error" ? <p className="text-[11px] text-red-700">{error} <button onClick={() => runEnhance(selectedUrl, opMode)} className="font-medium underline">Retry</button></p> : null}
 
         <div className="mt-auto flex flex-col gap-1.5 pt-1">
           {isPreview ? (
             <div className="flex flex-col gap-1">
               <p className="text-center text-[10px] text-indigo-700">
-                Enhanced preview — accept to replace, decline to keep the original.
+                {opMode === "transparent"
+                  ? "Transparent cut-out — accept to replace, decline to keep the current photo."
+                  : "Enhanced preview — accept to replace, decline to keep the original."}
                 {cost != null ? <span className="ml-1 text-olive-500">Cost ~${cost.toFixed(4)}</span> : null}
               </p>
               <div className="flex gap-1.5">
@@ -207,9 +225,14 @@ export function PhotoTile(props: PhotoTileProps) {
                 </form>
               </div>
               {phase === "idle" || phase === "error" ? (
-                <button onClick={() => runEnhance(selectedUrl)} className="w-full rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
-                  ✨ {view === "original" ? "Re-enhance from original" : hasVersions ? "Enhance again" : "Enhance (AI clean-up)"}
-                </button>
+                <>
+                  <button onClick={() => runEnhance(selectedUrl, "clean")} className="w-full rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
+                    ✨ {view === "original" ? "Re-enhance from original" : hasVersions ? "Enhance again" : "Enhance (AI clean-up)"}
+                  </button>
+                  <button onClick={() => runEnhance(selectedUrl, "transparent")} className="w-full rounded-md border border-sky-300 bg-sky-50 px-2 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100" title="Cut the product out onto a transparent background — best for low-quality photos or PNGs with ugly backgrounds">
+                    ✂️ Remove background (transparent)
+                  </button>
+                </>
               ) : null}
               {hasVersions && (phase === "idle" || phase === "error") ? (
                 <button onClick={revert} className="w-full rounded-md border border-olive-200 px-2 py-1 text-[11px] font-medium text-olive-500 hover:bg-olive-50">
