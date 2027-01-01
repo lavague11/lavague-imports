@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Camera, Check, ExternalLink, Lock, Plus, ScanBarcode, Sparkles, Star, Trash2, Wand2, X } from "lucide-react";
+import { Camera, Check, ExternalLink, Lock, Plus, ScanBarcode, Scissors, Sparkles, Star, Trash2, Undo2, Wand2, X } from "lucide-react";
 
 import { saveDraftAction, saveProduct } from "@/app/admin/actions";
 import { BarcodeScanner } from "@/components/admin/barcode-scanner";
@@ -15,6 +15,15 @@ import { UNIT_OPTIONS, formatUnitSize, parseUnitSize } from "@/lib/units";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-olive-200 px-3 text-sm focus:border-olive-500 focus:ring-2 focus:ring-olive-200 focus:outline-none";
+
+// Light grey checkerboard so a transparent PNG reads as transparent, not white.
+const CHECKER: React.CSSProperties = {
+  backgroundImage:
+    "linear-gradient(45deg,#e2e8f0 25%,transparent 25%),linear-gradient(-45deg,#e2e8f0 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e2e8f0 75%),linear-gradient(-45deg,transparent 75%,#e2e8f0 75%)",
+  backgroundSize: "16px 16px",
+  backgroundPosition: "0 0,0 8px,8px -8px,-8px 0",
+  backgroundColor: "#fff",
+};
 
 const ERRORS: Record<string, string> = {
   required: "Name and category are required.",
@@ -257,13 +266,23 @@ export function ProductForm({
   const [catalogHit, setCatalogHit] = useState<{ slug: string; name: string } | null>(null);
   const [lookupNote, setLookupNote] = useState<string | null>(null);
 
-  const [enhancing, setEnhancing] = useState<null | "flare" | "sunburst">(null);
-  const [enhanced, setEnhanced] = useState<{ url: string; tier: string } | null>(null);
+  // Enhancement runs independently of identify, so you can clean up / cut out a
+  // photo WHILE the AI is still reading the label. `enhancing` tracks the mode
+  // in flight (for the progress label); it never blocks identify and vice-versa.
+  const [enhancing, setEnhancing] = useState<null | "clean" | "transparent">(null);
+  const [enhanced, setEnhanced] = useState<{ url: string; tier: string; mode: "clean" | "transparent"; cost: number | null } | null>(null);
   const [enhanceNote, setEnhanceNote] = useState<string | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState("");
+  // Stash the pre-enhance main photo so "Undo" can restore it without publishing
+  // the original (enhanced replaces the main photo in place — no silent drops).
+  const undoRef = useRef<Photo | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
 
-  const mainFile = photos[0]?.file ?? null;
+  // The main photo — a new upload OR an already-stored image. Enhancement works
+  // on either (existing URLs are fetched to bytes), so you can enhance the photo
+  // of a product you just created right here on its page.
+  const mainPhoto = photos[0] ?? null;
 
   // Keep the hidden per-slot file inputs in sync with the photo tiles, so the
   // form submits imageFile<i> for new files (in tile order).
@@ -391,20 +410,42 @@ export function ProductForm({
       return next;
     });
 
-  const runEnhance = async (tier: "flare" | "sunburst", fb?: string) => {
-    if (!mainFile) return;
-    setEnhancing(tier);
+  const urlToFile = async (url: string, name: string): Promise<File | null> => {
+    try {
+      const blob = await (await fetch(url)).blob();
+      return new File([blob], name, { type: blob.type || "image/png" });
+    } catch {
+      return null;
+    }
+  };
+
+  // Bytes for the main photo: a freshly-uploaded File, or the stored URL fetched
+  // to bytes — so enhancement works on existing photos too (edit / just-created).
+  const mainPhotoFile = async (): Promise<File | null> => {
+    if (!mainPhoto) return null;
+    if (mainPhoto.file) return mainPhoto.file;
+    return urlToFile(mainPhoto.preview, "product.png");
+  };
+
+  const runEnhance = async (opts: { tier: "flare" | "sunburst"; mode: "clean" | "transparent"; feedback?: string }) => {
+    const file = await mainPhotoFile();
+    if (!file) {
+      setEnhanceNote(mainPhoto ? "Couldn't read that photo — try re-adding it." : "Add a photo first.");
+      return;
+    }
+    setEnhancing(opts.mode);
     setEnhanceNote(null);
     try {
       const fd = new FormData();
-      fd.append("image", mainFile);
-      fd.append("tier", tier);
-      if (fb) fd.append("feedback", fb);
+      fd.append("image", file);
+      fd.append("tier", opts.tier);
+      fd.append("mode", opts.mode);
+      if (opts.feedback) fd.append("feedback", opts.feedback);
       const res = await fetch("/admin/products/enhance", { method: "POST", body: fd });
       const data = await res.json();
       if (data.configured === false) setEnhanceNote("Photo enhance needs an OPENAI_API_KEY — add it under /developers to turn this on.");
-      else if (data.image) setEnhanced({ url: data.image, tier });
-      else setEnhanceNote("Couldn't enhance the photo — try again.");
+      else if (data.image) setEnhanced({ url: data.image, tier: opts.tier, mode: opts.mode, cost: typeof data.costUsd === "number" ? data.costUsd : null });
+      else setEnhanceNote(data.error === "too-large" ? "Photo is too large to enhance (max 20 MB)." : `Couldn't ${opts.mode === "transparent" ? "remove the background" : "enhance the photo"} — try again.`);
     } catch {
       setEnhanceNote("Couldn't reach the enhancer — try again.");
     } finally {
@@ -412,23 +453,39 @@ export function ProductForm({
     }
   };
 
-  const dataUrlToFile = async (url: string, name: string): Promise<File> => {
-    const blob = await (await fetch(url)).blob();
-    return new File([blob], name, { type: blob.type || "image/png" });
-  };
-
+  // Enhanced/cut-out result replaces the main photo IN PLACE (never drops another
+  // photo, never publishes the ugly original). The previous main photo is stashed
+  // for a one-tap Undo.
   const keepEnhanced = async () => {
     if (!enhanced) return;
-    const enhancedFile = await dataUrlToFile(enhanced.url, "enhanced.png");
+    const file = await urlToFile(enhanced.url, enhanced.mode === "transparent" ? "transparent.png" : "enhanced.png");
+    if (!file) {
+      setEnhanceNote("Couldn't save the enhanced photo — try again.");
+      return;
+    }
+    const transparent = enhanced.mode === "transparent";
     setPhotos((prev) => {
-      const original = prev[0];
-      const rest = prev.slice(1);
-      const next: Photo[] = [{ key: `enh-${Date.now()}`, preview: enhanced.url, file: enhancedFile }];
-      if (original) next.push(original);
-      return next.concat(rest).slice(0, 3);
+      const next = [...prev];
+      undoRef.current = next[0] ?? null;
+      next[0] = { key: `enh-${Date.now()}`, preview: enhanced.url, file };
+      return next;
     });
+    setCanUndo(true);
     setEnhanced(null);
-    setEnhanceNote("Enhanced photo saved as the main image. Original kept in the gallery.");
+    setEnhanceNote(transparent ? "Background removed — main photo updated." : "Enhanced photo saved as the main image.");
+  };
+
+  const undoEnhance = () => {
+    const prev = undoRef.current;
+    if (!prev) return;
+    setPhotos((p) => {
+      const next = [...p];
+      next[0] = prev;
+      return next;
+    });
+    undoRef.current = null;
+    setCanUndo(false);
+    setEnhanceNote("Reverted to the original photo.");
   };
 
   const identify = async (file: File) => {
@@ -612,15 +669,24 @@ export function ProductForm({
         ) : null}
         {aiNote ? <p className="mt-2 text-xs text-olive-500">{aiNote}</p> : null}
 
-        {mainFile ? (
+        {mainPhoto ? (
           <div className="mt-3 rounded-lg border border-olive-100 bg-olive-50/40 p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" onClick={() => void runEnhance("flare")} disabled={enhancing !== null} className="inline-flex items-center gap-2 rounded-lg border border-olive-300 bg-white px-3 py-2 text-sm font-medium text-olive-800 hover:bg-olive-50 disabled:opacity-60">
-                <Wand2 className="h-4 w-4" /> {enhancing === "flare" ? "Enhancing…" : "Enhance photo"}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void runEnhance({ tier: "flare", mode: "clean" })} disabled={enhancing !== null} className="inline-flex items-center gap-2 rounded-lg border border-olive-300 bg-white px-3 py-2 text-sm font-medium text-olive-800 hover:bg-olive-50 disabled:opacity-60">
+                <Wand2 className="h-4 w-4" /> {enhancing === "clean" ? "Enhancing…" : "Enhance photo"}
               </button>
-              <span className="text-xs text-olive-500">Clean white studio background, label straightened, dents &amp; blemishes smoothed — your branding, text and weight kept exactly as-is.</span>
+              <button type="button" onClick={() => void runEnhance({ tier: "sunburst", mode: "transparent" })} disabled={enhancing !== null} title="Cut the product out onto a transparent background — best for low-quality photos or PNGs with ugly backgrounds" className="inline-flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-60">
+                <Scissors className="h-4 w-4" /> {enhancing === "transparent" ? "Removing…" : "Remove background"}
+              </button>
+              {canUndo ? (
+                <button type="button" onClick={undoEnhance} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-olive-500 hover:text-olive-800">
+                  <Undo2 className="h-3.5 w-3.5" /> Undo
+                </button>
+              ) : null}
             </div>
-            {enhanceNote ? <p className="mt-2 text-xs text-olive-500">{enhanceNote}</p> : null}
+            <p className="mt-2 text-xs text-olive-500">Clean white studio background or a transparent cut-out — label straightened, dents &amp; blemishes smoothed, your branding, text, colors and weight kept exactly as-is. You can enhance while the item is still being identified.</p>
+            {enhancing ? <EnhanceBar mode={enhancing} /> : null}
+            {enhanceNote ? <p className="mt-2 text-xs text-olive-600">{enhanceNote}</p> : null}
           </div>
         ) : null}
       </div>
@@ -794,18 +860,23 @@ export function ProductForm({
         <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-4 sm:p-8" onClick={() => { if (!enhancing) setEnhanced(null); }}>
           <div className="flex w-full max-w-3xl flex-col items-center" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex w-full items-center justify-between text-white/90">
-              <span className="text-sm font-medium">Enhanced · {enhanced.tier === "sunburst" ? "high quality" : "quick clean-up"}</span>
+              <span className="inline-flex items-center gap-2 text-sm font-medium">
+                {enhanced.mode === "transparent" ? <><Scissors className="h-4 w-4" /> Transparent cut-out</> : <>Enhanced · {enhanced.tier === "sunburst" ? "high quality" : "quick clean-up"}</>}
+                {enhanced.cost != null ? <span className="text-white/60">~${enhanced.cost.toFixed(4)}</span> : null}
+              </span>
               <button type="button" onClick={() => setEnhanced(null)} disabled={enhancing !== null} aria-label="Close" className="text-white/70 hover:text-white disabled:opacity-40"><X className="h-6 w-6" /></button>
             </div>
-            <div className="relative w-full overflow-hidden rounded-xl bg-white">
+            <div className="relative w-full overflow-hidden rounded-xl" style={enhanced.mode === "transparent" ? CHECKER : { background: "#fff" }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={enhanced.url} alt="Enhanced product" className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
-              {enhancing ? <div className="absolute inset-0 flex items-center justify-center bg-white/75 text-sm font-medium text-olive-800"><Sparkles className="mr-2 h-5 w-5 animate-pulse" /> Enhancing at high quality…</div> : null}
+              <img src={enhanced.url} alt={enhanced.mode === "transparent" ? "Cut-out product" : "Enhanced product"} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
+              {enhancing ? <div className="absolute inset-0 flex items-center justify-center bg-white/75 text-sm font-medium text-olive-800"><Sparkles className="mr-2 h-5 w-5 animate-pulse" /> {enhancing === "transparent" ? "Removing background…" : "Enhancing at high quality…"}</div> : null}
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <button type="button" onClick={() => void keepEnhanced()} disabled={enhancing !== null} className="inline-flex items-center gap-1.5 rounded-lg bg-olive-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-olive-800 disabled:opacity-50"><Check className="h-4 w-4" /> Keep</button>
               <button type="button" onClick={() => setEnhanced(null)} disabled={enhancing !== null} className="rounded-lg border border-white/40 bg-white/10 px-6 py-2.5 text-sm font-medium text-white hover:bg-white/20 disabled:opacity-50">Cancel</button>
-              <button type="button" onClick={() => setShowFeedback(true)} disabled={enhancing !== null} className="inline-flex items-center gap-1.5 rounded-lg border border-white/40 bg-white/10 px-6 py-2.5 text-sm font-medium text-white hover:bg-white/20 disabled:opacity-50"><Wand2 className="h-4 w-4" /> {enhancing === "sunburst" ? "Working…" : "Make it better"}</button>
+              {enhanced.mode === "clean" ? (
+                <button type="button" onClick={() => setShowFeedback(true)} disabled={enhancing !== null} className="inline-flex items-center gap-1.5 rounded-lg border border-white/40 bg-white/10 px-6 py-2.5 text-sm font-medium text-white hover:bg-white/20 disabled:opacity-50"><Wand2 className="h-4 w-4" /> {enhancing ? "Working…" : "Make it better"}</button>
+              ) : null}
             </div>
           </div>
         </div>
@@ -818,7 +889,7 @@ export function ProductForm({
             <p className="mt-1 text-xs text-olive-500">A quick note — we&apos;ll redo it at high quality from your original photo.</p>
             <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} autoFocus placeholder="e.g. label is blurry, background still grey" className="mt-3 w-full rounded-lg border border-olive-200 px-3 py-2 text-sm focus:border-olive-500 focus:outline-none" />
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => { setShowFeedback(false); void runEnhance("sunburst", feedback.trim()); }} disabled={!feedback.trim()} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-olive-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-olive-800 disabled:opacity-50"><Wand2 className="h-4 w-4" /> Make it better</button>
+              <button type="button" onClick={() => { setShowFeedback(false); void runEnhance({ tier: "sunburst", mode: "clean", feedback: feedback.trim() }); }} disabled={!feedback.trim()} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-olive-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-olive-800 disabled:opacity-50"><Wand2 className="h-4 w-4" /> Make it better</button>
               <button type="button" onClick={() => setShowFeedback(false)} className="rounded-lg border border-olive-200 px-4 py-2.5 text-sm text-olive-700 hover:bg-olive-50">Cancel</button>
             </div>
           </div>
@@ -871,5 +942,35 @@ export function ProductForm({
         </div>
       ) : null}
     </form>
+  );
+}
+
+// Glowing 0→95% bar shown while an enhance / background-removal runs (~20s, no
+// progress events from the API). Independent of the identify scan, so both can
+// animate at once.
+function EnhanceBar({ mode }: { mode: "clean" | "transparent" }) {
+  const [pct, setPct] = useState(3);
+  useEffect(() => {
+    const start = Date.now();
+    const DURATION = 20000;
+    const t = window.setInterval(() => {
+      const elapsed = Date.now() - start;
+      const p = 95 * (1 - Math.pow(1 - Math.min(elapsed / DURATION, 1), 2));
+      setPct(Math.max(3, p));
+    }, 120);
+    return () => window.clearInterval(t);
+  }, []);
+  return (
+    <div className="mt-2.5">
+      <div className="mb-1 text-[11px] font-semibold tracking-wide text-indigo-700">
+        {mode === "transparent" ? "Removing background" : "Enhancing"}… <span className="tabular-nums">{Math.round(pct)}%</span>
+      </div>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-indigo-100/80">
+        <div
+          className="h-full animate-pulse rounded-full bg-gradient-to-r from-indigo-400 via-indigo-600 to-fuchsia-500 transition-[width] duration-150 ease-out"
+          style={{ width: `${pct}%`, boxShadow: "0 0 12px 2px rgba(99,102,241,0.85), 0 0 4px 1px rgba(217,70,239,0.7)" }}
+        />
+      </div>
+    </div>
   );
 }
